@@ -20,6 +20,9 @@ public interface AdministrationChargeRepository extends
     @EntityGraph(attributePaths = {"pochi", "administrationFeeRule", "createdBy"})
     Optional<AdministrationCharge> findWithDetailsById(Integer id);
 
+    @EntityGraph(attributePaths = {"pochi", "administrationFeeRule", "createdBy"})
+    Optional<AdministrationCharge> findByIdAndPochiOwnerId(Integer id, Integer ownerId);
+
     @Override
     @EntityGraph(attributePaths = {"pochi", "administrationFeeRule", "createdBy"})
     Page<AdministrationCharge> findAll(Specification<AdministrationCharge> specification, Pageable pageable);

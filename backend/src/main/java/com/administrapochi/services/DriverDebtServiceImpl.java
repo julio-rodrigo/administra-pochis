@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.DriverDebtConflictException;
 import com.administrapochi.exceptions.DriverDebtNotFoundException;
 import com.administrapochi.exceptions.DriverNotFoundException;
@@ -44,6 +45,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
     private final SettlementRepository settlementRepository;
     private final DriverDebtMapper driverDebtMapper;
     private final DriverDebtPaymentMapper paymentMapper;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
     @Transactional
@@ -63,6 +65,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
                 .status(DriverDebtStatus.PENDING)
                 .description(request.getDescription().trim())
                 .debtDate(request.getDebtDate())
+                .createdBy(authenticatedUserProvider.getCurrentUser())
                 .build();
         DriverDebt saved = driverDebtRepository.save(debt);
         return toResponse(saved, ZERO);
@@ -70,7 +73,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
 
     @Override
     public DriverDebtResponse findById(Integer id) {
-        DriverDebt debt = findDebt(id);
+        DriverDebt debt = findVisibleDebt(id);
         return toResponse(debt, paidAmount(id));
     }
 
@@ -86,7 +89,8 @@ public class DriverDebtServiceImpl implements DriverDebtService {
             throw new InvalidDriverDebtFilterException();
         }
 
-        Specification<DriverDebt> specification = (root, query, builder) -> builder.conjunction();
+        Specification<DriverDebt> specification =
+                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "settlement", "pochi");
         if (driverId != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("driver").get("id"), driverId));
@@ -138,6 +142,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
                 .amount(request.getAmount())
                 .paymentDate(request.getPaymentDate())
                 .notes(request.getNotes())
+                .createdBy(authenticatedUserProvider.getCurrentUser())
                 .build();
         DriverDebtPayment savedPayment = paymentRepository.saveAndFlush(payment);
 
@@ -153,7 +158,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
 
     @Override
     public List<DriverDebtPaymentResponse> findPayments(Integer debtId) {
-        findDebt(debtId);
+        findVisibleDebt(debtId);
         return paymentRepository.findAllByDriverDebtIdOrderByPaymentDateAscIdAsc(debtId).stream()
                 .map(paymentMapper::toResponse)
                 .toList();
@@ -177,15 +182,24 @@ public class DriverDebtServiceImpl implements DriverDebtService {
             throw new DriverDebtConflictException("Only pending debts without payments can be cancelled.");
         }
 
+        var actor = authenticatedUserProvider.getCurrentUser();
         debt.setStatus(DriverDebtStatus.CANCELLED);
         debt.setCancellationReason(cancellationReason.trim());
         debt.setCancelledAt(LocalDateTime.now());
+        debt.setCancelledBy(actor);
         return toResponse(driverDebtRepository.save(debt), ZERO);
     }
 
     private DriverDebt findDebt(Integer id) {
         return driverDebtRepository.findById(id)
                 .orElseThrow(() -> new DriverDebtNotFoundException(id));
+    }
+
+    private DriverDebt findVisibleDebt(Integer id) {
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        return ownerId == null ? findDebt(id)
+                : driverDebtRepository.findByIdAndSettlementPochiOwnerId(id, ownerId)
+                        .orElseThrow(() -> new DriverDebtNotFoundException(id));
     }
 
     private BigDecimal paidAmount(Integer debtId) {

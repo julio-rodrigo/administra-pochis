@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.AdministrationChargeConflictException;
 import com.administrapochi.exceptions.AdministrationChargeNotFoundException;
 import com.administrapochi.exceptions.InvalidAdministrationChargeException;
@@ -23,7 +24,6 @@ import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
 import com.administrapochi.repositories.SettlementRepository;
-import com.administrapochi.repositories.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -63,7 +63,7 @@ import static org.mockito.Mockito.when;
 class AdministrationChargeServiceImplTest {
 
     private static final Integer POCHI_ID = 35;
-    private static final Integer CREATOR_ID = 2;
+    private static final Integer CREATOR_ID = 37;
     private static final LocalDate CHARGE_DATE = LocalDate.of(2026, 11, 13);
 
     @Mock
@@ -79,7 +79,7 @@ class AdministrationChargeServiceImplTest {
     @Mock
     private AdministrationFeeRuleService feeRuleService;
     @Mock
-    private UserRepository userRepository;
+    private AuthenticatedUserProvider authenticatedUserProvider;
     @Mock
     private AdministrationChargeMapper chargeMapper;
     @Mock
@@ -98,10 +98,11 @@ class AdministrationChargeServiceImplTest {
     @BeforeEach
     void setUp() {
         pochi = Pochi.builder().id(POCHI_ID).economicNumber("P-35").build();
-        creator = User.builder().id(CREATOR_ID).name("Administrator").build();
+        creator = User.builder().id(CREATOR_ID).name("Administrator")
+                .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
         lenient().when(chargeRepository.existsByPochiIdAndChargeDate(POCHI_ID, CHARGE_DATE)).thenReturn(false);
         lenient().when(pochiRepository.findById(POCHI_ID)).thenReturn(Optional.of(pochi));
-        lenient().when(userRepository.findById(2)).thenReturn(Optional.of(creator));
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(creator);
         lenient().when(chargeRepository.saveAndFlush(any(AdministrationCharge.class))).thenAnswer(invocation -> {
             AdministrationCharge charge = invocation.getArgument(0);
             charge.setId(700);
@@ -134,7 +135,7 @@ class AdministrationChargeServiceImplTest {
     @EnumSource(PochiDailyStatusType.class)
     void blocksChargeForEveryDailyStatusBeforeCalculating(PochiDailyStatusType status) {
         service = new AdministrationChargeServiceImpl(chargeRepository, chargeSettlementRepository,
-                pochiRepository, assignmentRepository, settlementRepository, feeRuleService, userRepository,
+                pochiRepository, assignmentRepository, settlementRepository, feeRuleService, authenticatedUserProvider,
                 chargeMapper, new PochiDailyStatusPolicy(dailyStatusRepository, pochiRepository),
                 weeklyClosingMovementLockPolicy);
         when(pochiRepository.findByIdForUpdate(POCHI_ID)).thenReturn(Optional.of(pochi));
@@ -191,7 +192,7 @@ class AdministrationChargeServiceImplTest {
         service.create(request(null, null));
 
         verify(feeRuleService).resolveApplicableRuleEntity(POCHI_ID, CHARGE_DATE);
-        verify(userRepository).findById(CREATOR_ID);
+        verify(authenticatedUserProvider).getCurrentUser();
         ArgumentCaptor<AdministrationCharge> chargeCaptor = ArgumentCaptor.forClass(AdministrationCharge.class);
         verify(chargeRepository).saveAndFlush(chargeCaptor.capture());
         assertThat(chargeCaptor.getValue().getAdministrationFeeRule()).isSameAs(specific);
@@ -199,11 +200,13 @@ class AdministrationChargeServiceImplTest {
     }
 
     @Test
-    void rejectsCreationWhenTemporaryUserDoesNotExist() {
+    void rejectsCreationWithoutAuthenticatedUser() {
         setupSingleSettlement(Shift.MORNING, "70.00");
-        when(userRepository.findById(CREATOR_ID)).thenReturn(Optional.empty());
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenThrow(new org.springframework.security.authentication.InsufficientAuthenticationException(
+                        "Authentication required"));
 
-        assertThrows(com.administrapochi.exceptions.UserNotFoundException.class,
+        assertThrows(org.springframework.security.authentication.InsufficientAuthenticationException.class,
                 () -> service.create(request(null, null)));
 
         verify(chargeRepository, never()).saveAndFlush(any());

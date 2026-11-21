@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.DriverDeletedException;
 import com.administrapochi.exceptions.DriverNotFoundException;
 import com.administrapochi.exceptions.AdministrationChargeConflictException;
@@ -18,6 +19,7 @@ import com.administrapochi.models.entities.Driver;
 import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.entities.PochiAssignment;
 import com.administrapochi.models.entities.PochiDailyStatus;
+import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.AssignmentShiftOption;
 import com.administrapochi.models.enums.BloodType;
 import com.administrapochi.models.enums.DriverStatus;
@@ -89,6 +91,10 @@ class PochiAssignmentServiceImplTest {
     private EntityManager entityManager;
     @Mock
     private PochiDailyStatusRepository dailyStatusRepository;
+    @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
+    private final User actor = User.builder().id(37)
+            .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
 
     @InjectMocks
     private PochiAssignmentServiceImpl service;
@@ -97,6 +103,7 @@ class PochiAssignmentServiceImplTest {
     void setUp() {
         lenient().when(driverRepository.findById(3)).thenReturn(Optional.of(driver()));
         lenient().when(pochiRepository.findById(82)).thenReturn(Optional.of(pochi()));
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
     }
 
     @Test
@@ -176,6 +183,8 @@ class PochiAssignmentServiceImplTest {
         ArgumentCaptor<List<PochiAssignment>> captor = ArgumentCaptor.forClass(List.class);
         verify(assignmentRepository).saveAllAndFlush(captor.capture());
         assertEquals(List.of(morning, afternoon), captor.getValue());
+        assertEquals(actor, morning.getCreatedBy());
+        assertEquals(actor, afternoon.getCreatedBy());
         assertTrue(PochiAssignmentServiceImpl.class
                 .getMethod("create", PochiAssignmentCreateRequest.class)
                 .isAnnotationPresent(Transactional.class));
@@ -260,7 +269,7 @@ class PochiAssignmentServiceImplTest {
         service = new PochiAssignmentServiceImpl(assignmentRepository, administrationChargeRepository,
                 driverRepository, pochiRepository, assignmentMapper, periodLockPolicy, referencePolicy,
                 new PochiDailyStatusPolicy(dailyStatusRepository, pochiRepository),
-                weeklyClosingMovementLockPolicy, entityManager);
+                weeklyClosingMovementLockPolicy, entityManager, authenticatedUserProvider);
         when(pochiRepository.findByIdForUpdate(82)).thenReturn(Optional.of(pochi()));
         when(dailyStatusRepository.findByPochiIdAndStatusDate(any(), any()))
                 .thenReturn(Optional.of(PochiDailyStatus.builder().status(status).build()));
@@ -279,7 +288,7 @@ class PochiAssignmentServiceImplTest {
         service = new PochiAssignmentServiceImpl(assignmentRepository, administrationChargeRepository,
                 driverRepository, pochiRepository, assignmentMapper, periodLockPolicy, referencePolicy,
                 new PochiDailyStatusPolicy(dailyStatusRepository, pochiRepository),
-                weeklyClosingMovementLockPolicy, entityManager);
+                weeklyClosingMovementLockPolicy, entityManager, authenticatedUserProvider);
         when(pochiRepository.findByIdForUpdate(82)).thenReturn(Optional.of(pochi()));
         when(dailyStatusRepository.findByPochiIdAndStatusDate(82, DATE))
                 .thenReturn(Optional.of(PochiDailyStatus.builder().status(PochiDailyStatusType.DAY_OFF).build()));
@@ -336,6 +345,8 @@ class PochiAssignmentServiceImplTest {
     @Test
     void databaseUniquenessViolationIsTranslatedToConflict() {
         PochiAssignmentCreateRequest request = createRequest(AssignmentShiftOption.MORNING);
+        when(assignmentMapper.toEntity(eq(request), any(Pochi.class), any(Driver.class), eq(Shift.MORNING)))
+                .thenReturn(new PochiAssignment());
         when(assignmentRepository.saveAllAndFlush(anyList())).thenThrow(new DataIntegrityViolationException("database"));
 
         assertThrows(PochiAssignmentConflictException.class, () -> service.create(request));
@@ -343,13 +354,17 @@ class PochiAssignmentServiceImplTest {
 
     @Test
     void updateChecksBothPeriodDatesAndExcludesCurrentIdFromCollisionChecks() {
-        PochiAssignment assignment = PochiAssignment.builder().id(5).assignmentDate(DATE).pochi(pochi()).build();
+        User creator = User.builder().id(18).build();
+        PochiAssignment assignment = PochiAssignment.builder().id(5).assignmentDate(DATE)
+                .pochi(pochi()).createdBy(creator).build();
         PochiAssignmentUpdateRequest request = updateRequest();
         when(assignmentRepository.findById(5)).thenReturn(Optional.of(assignment));
         when(assignmentRepository.saveAndFlush(assignment)).thenReturn(assignment);
         when(assignmentMapper.toResponse(assignment)).thenReturn(PochiAssignmentResponse.builder().id(5).build());
 
         assertEquals(5, service.update(5, request).getId());
+        assertEquals(creator, assignment.getCreatedBy());
+        assertEquals(actor, assignment.getUpdatedBy());
 
         InOrder order = inOrder(periodLockPolicy);
         order.verify(periodLockPolicy).validatePeriodIsOpen(DATE);

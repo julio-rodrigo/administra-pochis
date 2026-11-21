@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.models.dtos.drivers.DriverCreateRequest;
 import com.administrapochi.models.dtos.drivers.DriverResponse;
 import com.administrapochi.models.dtos.drivers.DriverUpdateRequest;
@@ -9,8 +10,11 @@ import com.administrapochi.exceptions.DuplicateCurpException;
 import com.administrapochi.models.mappers.DriverMapper;
 import com.administrapochi.models.enums.BloodType;
 import com.administrapochi.models.entities.Driver;
+import com.administrapochi.models.entities.User;
+import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.enums.DriverStatus;
 import com.administrapochi.repositories.DriverRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -30,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -43,8 +48,33 @@ class DriverServiceImplTest {
     @Mock
     private DriverMapper driverMapper;
 
+    @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
+
     @InjectMocks
     private DriverServiceImpl driverService;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(17).role(UserRole.ADMIN).build());
+    }
+
+    @Test
+    void ownerOnlyReadsDriversAssociatedWithCurrentlyOwnedPochis() {
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(37).role(UserRole.OWNER).build());
+        Driver driver = existingDriver();
+        DriverResponse response = response();
+        when(driverRepository.findVisibleByOwner(37)).thenReturn(List.of(driver));
+        when(driverRepository.findVisibleById(1, 37)).thenReturn(Optional.of(driver));
+        when(driverMapper.toResponseList(List.of(driver))).thenReturn(List.of(response));
+        when(driverMapper.toResponse(driver)).thenReturn(response);
+        assertEquals(List.of(response), driverService.findAll());
+        assertSame(response, driverService.findById(1));
+        assertThrows(DriverNotFoundException.class, () -> driverService.findById(2));
+        verify(driverRepository, never()).findAllByDeletedFalseOrderByIdAsc();
+    }
 
     @Test
     void findAllReturnsOnlyVisibleDriversFromRepository() {

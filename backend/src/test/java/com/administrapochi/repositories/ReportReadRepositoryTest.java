@@ -47,5 +47,17 @@ class ReportReadRepositoryTest {
             assertThat(expense.getPochi().getId()).isIn(ids);
             assertThat(expense.getExpenseDate()).isBetween(start, end);
         }).extracting(Expense::getId).doesNotHaveDuplicates();
+        int ownerId = Integer.MIN_VALUE;
+        var statuses = List.of(WeeklyClosingStatus.ADMIN_CLOSED, WeeklyClosingStatus.OWNER_CLOSED);
+        assertThat(reports.findVisibleWeek(ownerId, null, start, end, PageRequest.of(0, 2))).isEmpty();
+        assertThat(reports.findVisibleWeek(ownerId, ownerId, start, end, PageRequest.of(0, 2))).isEmpty();
+        assertThat(reports.findVisibleHistory(ownerId, statuses, null, null, null, PageRequest.of(0, 1))).isEmpty();
+        assertThat(reports.findVisibleSnapshotPochis(closingId, ownerId)).isEmpty();
+        assertThat(reports.findVisibleNewDebts(closingId, ownerId)).isEmpty();
+        assertThat(reports.findVisiblePayments(closingId, ownerId)).isEmpty();
+        assertThat(reports.sumVisibleAcceptedSettlements(closingIds, ownerId)).isEmpty();
+        assertThat(reports.sumVisiblePayments(closingIds, ownerId)).isEmpty();
+        assertThat(reports.sumVisibleCharges(closingIds, ownerId)).isEmpty();
+        assertThat(reports.sumVisibleExpenses(closingIds, ownerId)).isEmpty();
     }
 }

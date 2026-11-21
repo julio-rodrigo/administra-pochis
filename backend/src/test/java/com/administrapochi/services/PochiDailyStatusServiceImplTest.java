@@ -1,9 +1,9 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidPochiDailyStatusException;
 import com.administrapochi.exceptions.PochiDailyStatusConflictException;
 import com.administrapochi.exceptions.PochiDailyStatusNotFoundException;
-import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.models.dtos.pochidailystatuses.PochiDailyStatusCreateRequest;
 import com.administrapochi.models.dtos.pochidailystatuses.PochiDailyStatusResponse;
 import com.administrapochi.models.dtos.pochidailystatuses.PochiDailyStatusUpdateRequest;
@@ -16,7 +16,6 @@ import com.administrapochi.repositories.AdministrationChargeRepository;
 import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
 import com.administrapochi.repositories.SettlementRepository;
-import com.administrapochi.repositories.UserRepository;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Path;
@@ -38,6 +37,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -61,13 +61,14 @@ class PochiDailyStatusServiceImplTest {
     private static final Integer STATUS_ID = 7;
     private static final LocalDate DATE = LocalDate.of(2026, 10, 19);
     private final Pochi pochi = Pochi.builder().id(POCHI_ID).economicNumber("P-82").build();
-    private final User user = User.builder().id(2).build();
+    private final User user = User.builder().id(37)
+            .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
 
     @Mock private PochiDailyStatusRepository dailyStatusRepository;
     @Mock private PochiAssignmentRepository assignmentRepository;
     @Mock private SettlementRepository settlementRepository;
     @Mock private AdministrationChargeRepository chargeRepository;
-    @Mock private UserRepository userRepository;
+    @Mock private AuthenticatedUserProvider authenticatedUserProvider;
     @Mock private PochiDailyStatusMapper mapper;
     @Mock private PochiDailyStatusPolicy dailyStatusPolicy;
     @Mock private WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
@@ -77,7 +78,7 @@ class PochiDailyStatusServiceImplTest {
     @BeforeEach
     void setUp() {
         lenient().when(dailyStatusPolicy.lockPochi(POCHI_ID)).thenReturn(pochi);
-        lenient().when(userRepository.findById(2)).thenReturn(Optional.of(user));
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(user);
     }
 
     @ParameterizedTest
@@ -153,8 +154,9 @@ class PochiDailyStatusServiceImplTest {
     @Test
     void updatesStatusPreservingCreationFieldsAndSetsUpdateAudit() {
         LocalDateTime created = LocalDateTime.of(2026, 1, 1, 12, 0);
+        User creator = User.builder().id(18).build();
         PochiDailyStatus entity = PochiDailyStatus.builder().id(STATUS_ID).pochi(pochi)
-                .status(PochiDailyStatusType.DAY_OFF).statusDate(DATE).createdBy(user).createdAt(created).build();
+                .status(PochiDailyStatusType.DAY_OFF).statusDate(DATE).createdBy(creator).createdAt(created).build();
         PochiDailyStatusUpdateRequest request = updateRequest(PochiDailyStatusType.NOT_WORKED, "  Workshop  ");
         when(dailyStatusRepository.findById(STATUS_ID)).thenReturn(Optional.of(entity));
         when(dailyStatusRepository.saveAndFlush(entity)).thenReturn(entity);
@@ -163,7 +165,7 @@ class PochiDailyStatusServiceImplTest {
         service.update(STATUS_ID, request);
 
         verify(mapper).updateEntity(request, entity);
-        assertThat(entity.getCreatedBy()).isSameAs(user);
+        assertThat(entity.getCreatedBy()).isSameAs(creator);
         assertThat(entity.getCreatedAt()).isEqualTo(created);
         assertThat(entity.getUpdatedBy()).isSameAs(user);
         assertThat(entity.getUpdatedAt()).isNotNull();
@@ -216,7 +218,7 @@ class PochiDailyStatusServiceImplTest {
     }
 
     @Test
-    void handlesLookupDeleteAndMissingUser() {
+    void handlesLookupDeleteAndMissingAuthentication() {
         PochiDailyStatus entity = PochiDailyStatus.builder().id(STATUS_ID).pochi(pochi).build();
         PochiDailyStatusResponse response = PochiDailyStatusResponse.builder().id(STATUS_ID).build();
         when(dailyStatusRepository.findById(STATUS_ID)).thenReturn(Optional.of(entity));
@@ -225,8 +227,9 @@ class PochiDailyStatusServiceImplTest {
         service.delete(STATUS_ID);
         verify(dailyStatusRepository).delete(entity);
         assertThrows(PochiDailyStatusNotFoundException.class, () -> service.findById(99));
-        when(userRepository.findById(2)).thenReturn(Optional.empty());
-        assertThrows(UserNotFoundException.class,
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenThrow(new InsufficientAuthenticationException("Authentication required"));
+        assertThrows(InsufficientAuthenticationException.class,
                 () -> service.create(request(PochiDailyStatusType.DAY_OFF, null)));
     }
 

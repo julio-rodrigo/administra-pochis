@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidWeeklyClosingException;
 import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.exceptions.WeeklyClosingConflictException;
@@ -14,6 +15,7 @@ import com.administrapochi.models.entities.User;
 import com.administrapochi.models.entities.WeeklyClosing;
 import com.administrapochi.models.entities.WeeklyClosingPochi;
 import com.administrapochi.models.entities.WeeklyClosingReopen;
+import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.enums.WeeklyClosingStatus;
 import com.administrapochi.models.mappers.WeeklyClosingMapper;
 import com.administrapochi.repositories.PochiAssignmentRepository;
@@ -24,11 +26,14 @@ import com.administrapochi.repositories.UserRepository;
 import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import com.administrapochi.repositories.WeeklyClosingRepository;
 import com.administrapochi.repositories.WeeklyClosingReopenRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.time.LocalDate;
 import java.time.DayOfWeek;
@@ -46,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -67,6 +73,9 @@ class WeeklyClosingServiceImplTest {
     private UserRepository userRepository;
 
     @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
+
+    @Mock
     private PochiRepository pochiRepository;
 
     @Mock
@@ -80,6 +89,17 @@ class WeeklyClosingServiceImplTest {
 
     @InjectMocks
     private WeeklyClosingServiceImpl weeklyClosingService;
+
+    @BeforeEach
+    void ownerClosingDefaults() {
+        User owner = User.builder().id(3).role(UserRole.OWNER).build();
+        Pochi pochi = Pochi.builder().id(20).owner(owner).build();
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(owner);
+        lenient().when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(
+                org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(List.of(WeeklyClosingPochi.builder().pochi(pochi).build()));
+        lenient().when(pochiRepository.findByIdForUpdate(20)).thenReturn(Optional.of(pochi));
+    }
 
     @Test
     void createStoresOpenClosingAndPochiSnapshotForCalculatedIsoWeek() {
@@ -199,6 +219,8 @@ class WeeklyClosingServiceImplTest {
 
     @Test
     void findByIdReturnsEveryUnresolvedPochiDateAndCountsEitherResolutionSource() {
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(17).role(UserRole.ADMIN).build());
         LocalDate weekStart = LocalDate.of(2026, 11, 16);
         LocalDate weekEnd = weekStart.plusDays(6);
         WeeklyClosing closing = WeeklyClosing.builder()
@@ -244,6 +266,8 @@ class WeeklyClosingServiceImplTest {
 
     @Test
     void findAllReturnsFilteredClosingsWithCompleteness() {
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(17).role(UserRole.ADMIN).build());
         LocalDate weekStart = LocalDate.of(2026, 11, 16);
         WeeklyClosing closing = WeeklyClosing.builder()
                 .id(8)
@@ -268,6 +292,8 @@ class WeeklyClosingServiceImplTest {
 
     @Test
     void findByIdThrowsWhenClosingDoesNotExist() {
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(17).role(UserRole.ADMIN).build());
         when(weeklyClosingRepository.findDetailsById(404)).thenReturn(Optional.empty());
 
         assertThrows(com.administrapochi.exceptions.WeeklyClosingNotFoundException.class,
@@ -282,7 +308,7 @@ class WeeklyClosingServiceImplTest {
         WeeklyClosing closing = openClosing(40, 3, weekStart);
         List<WeeklyClosingPochi> snapshots = List.of(
                 WeeklyClosingPochi.builder().pochi(Pochi.builder().id(10).build()).build());
-        User actor = User.builder().id(2).build();
+        User actor = User.builder().id(37).build();
         when(weeklyClosingRepository.findDetailsByIdForUpdate(40)).thenReturn(Optional.of(closing));
         when(weeklyClosingRepository
                 .findFirstByOwner_IdAndWeekStartBeforeAndStatusOrderByWeekStartAscIdAsc(
@@ -296,7 +322,7 @@ class WeeklyClosingServiceImplTest {
                         .toList());
         when(dailyStatusRepository.findResolvedPochiDays(List.of(10), weekStart, weekStart.plusDays(6)))
                 .thenReturn(List.of());
-        when(userRepository.findById(2)).thenReturn(Optional.of(actor));
+        when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
         when(mapper.toResponse(closing)).thenReturn(WeeklyClosingResponse.builder().id(40).build());
         when(weeklyClosingRepository.save(closing)).thenReturn(closing);
 
@@ -305,7 +331,7 @@ class WeeklyClosingServiceImplTest {
         assertAll(
                 () -> assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus()),
                 () -> assertSame(actor, closing.getAdminClosedBy()),
-                () -> assertEquals(2, response.getAdminClosedById()),
+                () -> assertEquals(37, response.getAdminClosedById()),
                 () -> assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, response.getStatus()),
                 () -> assertEquals(7, response.getResolvedDayCount()),
                 () -> assertEquals(7, response.getTotalDayCount()),
@@ -313,7 +339,7 @@ class WeeklyClosingServiceImplTest {
                 () -> org.junit.jupiter.api.Assertions.assertNotNull(closing.getAdminClosedAt()),
                 () -> assertEquals(closing.getAdminClosedAt(), response.getAdminClosedAt()));
         verify(weeklyClosingRepository).save(closing);
-        verify(userRepository).findById(2);
+        verify(authenticatedUserProvider).getCurrentUser();
     }
 
     @Test
@@ -432,15 +458,15 @@ class WeeklyClosingServiceImplTest {
         WeeklyClosing closing = openClosing(55, 3, weekStart);
         closing.setStatus(WeeklyClosingStatus.ADMIN_CLOSED);
         closing.setClosingComment("Accepted");
-        User actor = User.builder().id(2).build();
+        User actor = User.builder().id(3).role(UserRole.OWNER).build();
         List<WeeklyClosingPochi> snapshots = List.of(
-                WeeklyClosingPochi.builder().pochi(Pochi.builder().id(20).build()).build());
+                WeeklyClosingPochi.builder().pochi(Pochi.builder().id(20).owner(actor).build()).build());
         when(weeklyClosingRepository.findDetailsByIdForUpdate(55)).thenReturn(Optional.of(closing));
         when(weeklyClosingRepository
                 .findFirstByOwner_IdAndWeekStartBeforeAndStatusInOrderByWeekStartAscIdAsc(
                         3, weekStart, List.of(WeeklyClosingStatus.OPEN, WeeklyClosingStatus.ADMIN_CLOSED)))
                 .thenReturn(Optional.empty());
-        when(userRepository.findById(2)).thenReturn(Optional.of(actor));
+        when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
         when(weeklyClosingRepository.save(closing)).thenReturn(closing);
         when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(55))
                 .thenReturn(snapshots);
@@ -463,13 +489,14 @@ class WeeklyClosingServiceImplTest {
         assertAll(
                 () -> assertEquals(WeeklyClosingStatus.OWNER_CLOSED, closing.getStatus()),
                 () -> assertSame(actor, closing.getOwnerClosedBy()),
-                () -> assertEquals(2, response.getOwnerClosedById()),
+                () -> assertEquals(3, response.getOwnerClosedById()),
                 () -> assertEquals(WeeklyClosingStatus.OWNER_CLOSED, response.getStatus()),
                 () -> assertEquals("Accepted", response.getClosingComment()),
                 () -> org.junit.jupiter.api.Assertions.assertNotNull(closing.getOwnerClosedAt()),
                 () -> assertEquals(closing.getOwnerClosedAt(), response.getOwnerClosedAt()));
         verify(weeklyClosingRepository).save(closing);
-        verify(userRepository).findById(2);
+        verify(authenticatedUserProvider).getCurrentUser();
+        verify(pochiRepository).findByIdForUpdate(20);
     }
 
     @Test
@@ -483,7 +510,7 @@ class WeeklyClosingServiceImplTest {
                 .findFirstByOwner_IdAndWeekStartBeforeAndStatusInOrderByWeekStartAscIdAsc(
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), anyList());
         verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
-        verifyNoInteractions(userRepository, weeklyClosingPochiRepository, assignmentRepository,
+        verifyNoInteractions(userRepository, assignmentRepository,
                 dailyStatusRepository, weeklyClosingReopenRepository, mapper);
     }
 
@@ -499,7 +526,7 @@ class WeeklyClosingServiceImplTest {
                 .findFirstByOwner_IdAndWeekStartBeforeAndStatusInOrderByWeekStartAscIdAsc(
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), anyList());
         verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
-        verifyNoInteractions(userRepository, weeklyClosingPochiRepository, assignmentRepository,
+        verifyNoInteractions(userRepository, assignmentRepository,
                 dailyStatusRepository, weeklyClosingReopenRepository, mapper);
     }
 
@@ -522,7 +549,7 @@ class WeeklyClosingServiceImplTest {
         assertEquals("Earlier week " + earlierClosing.getWeekNumber() + "/"
                 + earlierClosing.getWeekYear() + " must be Owner-closed first", exception.getMessage());
         verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
-        verifyNoInteractions(userRepository, weeklyClosingPochiRepository, assignmentRepository,
+        verifyNoInteractions(userRepository, assignmentRepository,
                 dailyStatusRepository, weeklyClosingReopenRepository, mapper);
     }
 
@@ -545,8 +572,62 @@ class WeeklyClosingServiceImplTest {
                 + earlierClosing.getWeekYear() + " must be Admin-closed before Owner closing",
                 exception.getMessage());
         verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
-        verifyNoInteractions(userRepository, weeklyClosingPochiRepository, assignmentRepository,
+        verifyNoInteractions(userRepository, assignmentRepository,
                 dailyStatusRepository, weeklyClosingReopenRepository, mapper);
+    }
+
+    @Test
+    void ownerCloseRejectsAdminBeforeLoadingClosing() {
+        when(authenticatedUserProvider.getCurrentUser()).thenReturn(User.builder().id(3).role(UserRole.ADMIN).build());
+        assertThrows(AccessDeniedException.class, () -> weeklyClosingService.closeByOwner(55));
+        verifyNoInteractions(weeklyClosingRepository, weeklyClosingPochiRepository);
+    }
+
+    @Test
+    void ownerCloseRequiresAuthenticationBeforeLoadingClosing() {
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenThrow(new InsufficientAuthenticationException("Authentication required"));
+        assertThrows(InsufficientAuthenticationException.class, () -> weeklyClosingService.closeByOwner(55));
+        verifyNoInteractions(weeklyClosingRepository, weeklyClosingPochiRepository);
+    }
+
+    @Test
+    void ownerCloseRejectsClosingWithoutSnapshots() {
+        WeeklyClosing closing = openClosing(55, 3, pastWeekStart());
+        closing.setStatus(WeeklyClosingStatus.ADMIN_CLOSED);
+        when(weeklyClosingRepository.findDetailsByIdForUpdate(55)).thenReturn(Optional.of(closing));
+        when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(55)).thenReturn(List.of());
+        assertThrows(WeeklyClosingConflictException.class, () -> weeklyClosingService.closeByOwner(55));
+        verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void ownerCloseHidesAnotherOwnersClosingBeforeCheckingItsState() {
+        WeeklyClosing closing = openClosing(55, 9, pastWeekStart());
+        when(weeklyClosingRepository.findDetailsByIdForUpdate(55)).thenReturn(Optional.of(closing));
+        assertThrows(WeeklyClosingNotFoundException.class, () -> weeklyClosingService.closeByOwner(55));
+        verifyNoInteractions(weeklyClosingPochiRepository);
+        verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void ownerCloseRejectsTransferredPochisAndHidesFullyTransferredClosing() {
+        User other = User.builder().id(9).build();
+        WeeklyClosing closing = openClosing(55, 3, pastWeekStart());
+        closing.setStatus(WeeklyClosingStatus.ADMIN_CLOSED);
+        when(weeklyClosingRepository.findDetailsByIdForUpdate(55)).thenReturn(Optional.of(closing));
+        Pochi owned = Pochi.builder().id(20).owner(User.builder().id(3).build()).build();
+        Pochi transferred = Pochi.builder().id(21).owner(other).build();
+        when(pochiRepository.findByIdForUpdate(21)).thenReturn(Optional.of(transferred));
+        when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(55))
+                .thenReturn(List.of(WeeklyClosingPochi.builder().pochi(owned).build(),
+                        WeeklyClosingPochi.builder().pochi(transferred).build()),
+                        List.of(WeeklyClosingPochi.builder().pochi(transferred).build()));
+
+        assertThrows(WeeklyClosingConflictException.class, () -> weeklyClosingService.closeByOwner(55));
+        assertThrows(WeeklyClosingNotFoundException.class, () -> weeklyClosingService.closeByOwner(55));
+        assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus());
+        verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -557,7 +638,7 @@ class WeeklyClosingServiceImplTest {
         User adminCloser = User.builder().id(9).name("Admin").build();
         closing.setAdminClosedBy(adminCloser);
         closing.setAdminClosedAt(java.time.Instant.parse("2026-01-01T03:04:05Z"));
-        User actor = User.builder().id(2).name("Temporary user").build();
+        User actor = User.builder().id(37).name("Authenticated user").build();
         WeeklyClosingReopen previousReopen = WeeklyClosingReopen.builder()
                 .id(11)
                 .weeklyClosing(closing)
@@ -574,7 +655,7 @@ class WeeklyClosingServiceImplTest {
                 .build();
         WeeklyClosingReopenRequest request = reopenRequest("  Updated settlement  ");
         when(weeklyClosingRepository.findDetailsByIdForUpdate(47)).thenReturn(Optional.of(closing));
-        when(userRepository.findById(2)).thenReturn(Optional.of(actor));
+        when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
         when(weeklyClosingReopenRepository.save(org.mockito.ArgumentMatchers.any(WeeklyClosingReopen.class)))
                 .thenReturn(currentReopen);
         when(weeklyClosingRepository.save(closing)).thenReturn(closing);
@@ -639,13 +720,14 @@ class WeeklyClosingServiceImplTest {
     }
 
     @Test
-    void reopenFailsWhenTemporaryActorDoesNotExist() {
+    void reopenFailsWithoutAuthenticatedActor() {
         WeeklyClosing closing = openClosing(50, 3, pastWeekStart());
         closing.setStatus(WeeklyClosingStatus.ADMIN_CLOSED);
         when(weeklyClosingRepository.findDetailsByIdForUpdate(50)).thenReturn(Optional.of(closing));
-        when(userRepository.findById(2)).thenReturn(Optional.empty());
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenThrow(new InsufficientAuthenticationException("Authentication required"));
 
-        assertThrows(UserNotFoundException.class,
+        assertThrows(InsufficientAuthenticationException.class,
                 () -> weeklyClosingService.reopen(50, reopenRequest("Valid reason")));
 
         verifyNoInteractions(weeklyClosingReopenRepository);

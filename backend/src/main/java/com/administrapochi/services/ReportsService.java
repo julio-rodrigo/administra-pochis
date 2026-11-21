@@ -10,6 +10,7 @@ import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.entities.WeeklyClosing;
 import com.administrapochi.models.enums.WeeklyClosingStatus;
 import com.administrapochi.repositories.ReportReadRepository;
+import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import com.administrapochi.repositories.ReportReadRepository.AmountById;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -42,6 +43,7 @@ public class ReportsService {
     private final ReportReadRepository repository;
     private final ReportAccess access;
     private final WeeklyReportAssembler assembler;
+    private final WeeklyClosingPochiRepository closingPochis;
 
     public WeeklyReportResponse weekly(Integer ownerId, Integer weekYear, Integer weekNumber) {
         LocalDate start = IsoWeeks.start(weekYear, weekNumber);
@@ -57,8 +59,11 @@ public class ReportsService {
     }
 
     private WeeklyReportResponse detail(Integer requestedOwnerId, LocalDate start, LocalDate end) {
-        var scope = access.resolve(requestedOwnerId);
-        var candidates = repository.findWeek(scope.ownerId(), start, end, PageRequest.of(0, 2));
+        var current = access.resolve(null);
+        var scope = current.admin() ? access.resolve(requestedOwnerId) : current;
+        var candidates = scope.admin()
+                ? repository.findWeek(scope.ownerId(), start, end, PageRequest.of(0, 2))
+                : repository.findVisibleWeek(scope.ownerId(), requestedOwnerId, start, end, PageRequest.of(0, 2));
         if (candidates.isEmpty()) {
             throw new WeeklyClosingNotFoundException(start, end);
         }
@@ -71,9 +76,11 @@ public class ReportsService {
         Integer id = closing.getId();
         var weekStart = closing.getWeekStart();
         var weekEnd = closing.getWeekEnd();
-        var snapshot = repository.findSnapshotPochis(id);
+        var snapshot = scope.admin() ? repository.findSnapshotPochis(id)
+                : repository.findVisibleSnapshotPochis(id, scope.ownerId());
         var pochiIds = snapshot.stream().map(Pochi::getId).distinct().toList();
-        var debts = repository.findNewDebts(id);
+        var debts = scope.admin() ? repository.findNewDebts(id)
+                : repository.findVisibleNewDebts(id, scope.ownerId());
         var debtIds = debts.stream().map(DriverDebt::getId).toList();
         var sources = new WeeklyReportAssembler.Sources(snapshot,
                 pochiIds.isEmpty() ? List.of() : repository.findAssignments(pochiIds, weekStart, weekEnd),
@@ -81,7 +88,8 @@ public class ReportsService {
                 pochiIds.isEmpty() ? List.of() : repository.findSettlements(pochiIds, weekStart, weekEnd),
                 pochiIds.isEmpty() ? List.of() : repository.findCharges(pochiIds, weekStart, weekEnd),
                 pochiIds.isEmpty() ? List.of() : repository.findExpenses(pochiIds, weekStart, weekEnd),
-                debts, repository.findPayments(id),
+                debts, scope.admin() ? repository.findPayments(id)
+                        : repository.findVisiblePayments(id, scope.ownerId()),
                 debtIds.isEmpty() ? Map.of() : amounts(repository.sumPaidByDebt(debtIds)));
 
         boolean preview = closing.getStatus() == WeeklyClosingStatus.OPEN;
@@ -98,7 +106,16 @@ public class ReportsService {
                                 null, e.getDate(), null, "Expense", e.getId())));
             }
         }
-        return assembler.assemble(closing, preview, sources, exclusions);
+        var result = assembler.assemble(closing, preview, sources, exclusions);
+        if (!scope.admin() && !OwnerScope.hasExclusiveClosingMetadata(closing, scope.ownerId(), closingPochis)) {
+            var metadata = result.closing();
+            return new WeeklyReportResponse(result.week(),
+                    new WeeklyReportResponse.WeeklyClosingReportResponse(metadata.weeklyClosingId(),
+                            metadata.ownerId(), metadata.status(), null, metadata.adminClosedAt(),
+                            metadata.ownerClosedAt(), metadata.preview()),
+                    result.pochis(), result.summary(), result.warnings());
+        }
+        return result;
     }
 
     public Page<WeeklyReportHistoryResponse> history(Integer ownerId, Integer year, WeeklyClosingStatus status,
@@ -114,34 +131,43 @@ public class ReportsService {
             scope.requireVisible(status);
         }
         var statuses = status == null ? scope.visibleStatuses() : List.of(status);
-        return list(scope.ownerId(), statuses, year, from, to, pageable);
+        return list(scope, statuses, year, from, to, pageable);
     }
 
     public Page<WeeklyReportHistoryResponse> pendingOwnerClose(Integer ownerId, Pageable pageable) {
         var scope = access.resolve(ownerId);
-        return list(scope.ownerId(), List.of(WeeklyClosingStatus.ADMIN_CLOSED), null, null, null, pageable);
+        return list(scope, List.of(WeeklyClosingStatus.ADMIN_CLOSED), null, null, null, pageable);
     }
 
-    private Page<WeeklyReportHistoryResponse> list(Integer ownerId, List<WeeklyClosingStatus> statuses,
+    private Page<WeeklyReportHistoryResponse> list(ReportAccess.Scope scope, List<WeeklyClosingStatus> statuses,
                                                    Integer year, LocalDate from, LocalDate to, Pageable pageable) {
-        var closings = repository.findHistory(ownerId, statuses, year, from, to, historyPage(pageable));
+        var closings = scope.admin()
+                ? repository.findHistory(scope.ownerId(), statuses, year, from, to, historyPage(pageable))
+                : repository.findVisibleHistory(scope.ownerId(), statuses, year, from, to, historyPage(pageable));
         if (closings.isEmpty()) {
-            return closings.map(c -> historyEntry(c, ZERO, ZERO, ZERO, ZERO));
+            return closings.map(c -> historyEntry(c, scope, ZERO, ZERO, ZERO, ZERO));
         }
         var ids = closings.stream().map(WeeklyClosing::getId).toList();
-        var accepted = amounts(repository.sumAcceptedSettlements(ids));
-        var payments = amounts(repository.sumPayments(ids));
-        var charges = amounts(repository.sumCharges(ids));
-        var expenses = amounts(repository.sumExpenses(ids));
-        return closings.map(c -> historyEntry(c, accepted.getOrDefault(c.getId(), ZERO),
+        var accepted = amounts(scope.admin() ? repository.sumAcceptedSettlements(ids)
+                : repository.sumVisibleAcceptedSettlements(ids, scope.ownerId()));
+        var payments = amounts(scope.admin() ? repository.sumPayments(ids)
+                : repository.sumVisiblePayments(ids, scope.ownerId()));
+        var charges = amounts(scope.admin() ? repository.sumCharges(ids)
+                : repository.sumVisibleCharges(ids, scope.ownerId()));
+        var expenses = amounts(scope.admin() ? repository.sumExpenses(ids)
+                : repository.sumVisibleExpenses(ids, scope.ownerId()));
+        return closings.map(c -> historyEntry(c, scope, accepted.getOrDefault(c.getId(), ZERO),
                 payments.getOrDefault(c.getId(), ZERO), charges.getOrDefault(c.getId(), ZERO),
                 expenses.getOrDefault(c.getId(), ZERO)));
     }
 
-    private WeeklyReportHistoryResponse historyEntry(WeeklyClosing c, BigDecimal accepted, BigDecimal payments,
+    private WeeklyReportHistoryResponse historyEntry(WeeklyClosing c, ReportAccess.Scope scope,
+                                                      BigDecimal accepted, BigDecimal payments,
                                                       BigDecimal charges, BigDecimal expenses) {
+        String comment = scope.admin() || OwnerScope.hasExclusiveClosingMetadata(c, scope.ownerId(), closingPochis)
+                ? c.getClosingComment() : null;
         return new WeeklyReportHistoryResponse(c.getId(), c.getOwner().getId(), c.getWeekYear(), c.getWeekNumber(),
-                c.getWeekStart(), c.getWeekEnd(), c.getStatus(), c.getClosingComment(), c.getAdminClosedAt(),
+                c.getWeekStart(), c.getWeekEnd(), c.getStatus(), comment, c.getAdminClosedAt(),
                 c.getOwnerClosedAt(), accepted, payments, charges, expenses,
                 accepted.add(payments).subtract(charges).subtract(expenses));
     }

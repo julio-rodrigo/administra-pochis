@@ -12,6 +12,16 @@ import java.util.stream.Collectors;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
+    @ExceptionHandler(InvalidAuthenticationRequestException.class)
+    public ProblemDetail handleInvalidAuthenticationRequest(InvalidAuthenticationRequestException exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
+    }
+
+    @ExceptionHandler(BootstrapUnavailableException.class)
+    public ProblemDetail handleBootstrapUnavailable(BootstrapUnavailableException exception) {
+        return problem(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
     @ExceptionHandler(PochiNotFoundException.class)
     public ProblemDetail handlePochiNotFound(PochiNotFoundException exception) {
         return problem(HttpStatus.NOT_FOUND, exception.getMessage());

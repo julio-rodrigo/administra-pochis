@@ -10,10 +10,13 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.Optional;
 
 public interface SettlementRepository extends
         JpaRepository<Settlement, Integer>,
         JpaSpecificationExecutor<Settlement> {
+
+    Optional<Settlement> findByIdAndPochiOwnerId(Integer id, Integer ownerId);
 
     boolean existsByPochiIdAndWorkDate(Integer pochiId, LocalDate workDate);
 

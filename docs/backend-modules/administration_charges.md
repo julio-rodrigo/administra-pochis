@@ -170,7 +170,7 @@ Note: Pochi did not work the complete afternoon shift.
 
 `createdBy` identifies the authenticated user who created the charge. Do not accept `createdBy` from the request body.
 
-Resolve it using the same authenticated-user mechanism used by the existing modules. Until the final security integration is enabled, reuse the project's current temporary authenticated-user provider or auditing strategy. Do not hardcode a new user ID inside this module.
+Resolve it using `AuthenticatedUserProvider`. Do not hardcode a user ID inside this module.
 
 `createdAt` is generated automatically and is read-only.
 

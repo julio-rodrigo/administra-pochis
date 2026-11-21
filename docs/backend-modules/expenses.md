@@ -156,24 +156,11 @@ Clients must not choose the initial status and must not change it through the no
 
 ---
 
-## 6. Temporary user rule
+## 6. Authenticated user rule
 
-Authentication is not implemented yet. Use the same temporary-user strategy currently used by the other modules.
-
-```java
-private static final Integer TEMPORARY_USER_ID = 2;
-```
-
-For now:
-
-- `paidByUser` is resolved with `TEMPORARY_USER_ID`.
-- `registeredByUser` is resolved with `TEMPORARY_USER_ID`.
-- `cancelledByUser` is resolved with `TEMPORARY_USER_ID` when cancelling.
-- These user IDs must not be accepted from the request body.
-- Load the `User` through `UserRepository` and fail clearly if user `1` does not exist.
-- Keep this logic isolated and clearly marked as temporary so it can later be replaced by the authenticated user provider.
-
-Do not implement authentication or recreate deleted authentication classes as part of this module.
+Resolve `paidByUser` and `registeredByUser` from `AuthenticatedUserProvider` on creation,
+and `cancelledByUser` from the same provider on cancellation. These actor IDs must not be
+accepted from the request body. The provider rejects missing or inactive users.
 
 ---
 
@@ -250,7 +237,7 @@ Do not create `expense_pochis`, `expense_allocations`, or another many-to-many s
   - `status = CANCELLED`
   - `cancellationReason`
   - `cancelledAt = current date-time`
-  - `cancelledByUser = temporary user`
+  - `cancelledByUser = authenticated user`
   - `updatedAt = current date-time`
 - Cancellation data must not be accepted through create or regular update requests.
 - Do not implement reactivation unless explicitly requested later.
@@ -435,7 +422,7 @@ Suggested responses:
 - Create: `201 Created`
 - Find/list/update/cancel: `200 OK`
 - Validation failure: use the existing global exception-handler convention
-- Missing Expense, Expense Type, Pochi, or temporary User: `404 Not Found` according to existing conventions
+- Missing Expense, Expense Type, or Pochi: `404 Not Found` according to existing conventions
 - Invalid state or business rule: use the project's existing business exception/status convention
 
 Example create request:
@@ -519,7 +506,7 @@ Do not implement:
 Create unit tests consistent with the existing test conventions. Cover at least:
 
 1. Creates an `ACTIVE` Expense with valid data.
-2. Assigns the temporary user as payer and registrar.
+2. Assigns the authenticated user as payer and registrar.
 3. Rejects amount equal to or below zero.
 4. Rejects an unknown Expense Type.
 5. Requires `pochiId` when `requiresPochi = true`.
@@ -549,7 +536,7 @@ Do not let test expansion block the basic working implementation, but keep the s
 - [ ] MapStruct mapper
 - [ ] Service interface
 - [ ] Service implementation
-- [ ] Temporary user resolution with ID `1`
+- [x] Authenticated user resolution for payer, registrar, and cancellation
 - [ ] `requiresPochi` business validation
 - [ ] Create operation
 - [ ] Find-by-ID operation

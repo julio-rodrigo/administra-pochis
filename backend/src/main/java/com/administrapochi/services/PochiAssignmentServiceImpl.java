@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.DriverDeletedException;
 import com.administrapochi.exceptions.DriverNotFoundException;
 import com.administrapochi.exceptions.AdministrationChargeConflictException;
@@ -16,6 +17,7 @@ import com.administrapochi.models.dtos.pochiassignments.PochiAssignmentUpdateReq
 import com.administrapochi.models.entities.Driver;
 import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.entities.PochiAssignment;
+import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.AssignmentShiftOption;
 import com.administrapochi.models.enums.DriverStatus;
 import com.administrapochi.models.enums.Shift;
@@ -60,6 +62,7 @@ public class PochiAssignmentServiceImpl implements PochiAssignmentService {
     private final PochiDailyStatusPolicy dailyStatusPolicy;
     private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
     private final EntityManager entityManager;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
     @Transactional
@@ -84,8 +87,11 @@ public class PochiAssignmentServiceImpl implements PochiAssignmentService {
                         shifts.size() == 2);
             }
             List<PochiAssignment> assignments = new ArrayList<>();
+            User actor = authenticatedUserProvider.getCurrentUser();
             for (Shift shift : shifts) {
-                assignments.add(assignmentMapper.toEntity(request, pochi, driver, shift));
+                PochiAssignment assignment = assignmentMapper.toEntity(request, pochi, driver, shift);
+                assignment.setCreatedBy(actor);
+                assignments.add(assignment);
             }
             return assignmentRepository.saveAllAndFlush(assignments).stream()
                     .map(assignmentMapper::toResponse)
@@ -98,7 +104,11 @@ public class PochiAssignmentServiceImpl implements PochiAssignmentService {
 
     @Override
     public PochiAssignmentResponse findById(Integer id) {
-        return assignmentMapper.toResponse(findAssignment(id));
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        PochiAssignment assignment = ownerId == null ? findAssignment(id)
+                : assignmentRepository.findByIdAndPochiOwnerId(id, ownerId)
+                        .orElseThrow(() -> new PochiAssignmentNotFoundException(id));
+        return assignmentMapper.toResponse(assignment);
     }
 
     @Override
@@ -115,7 +125,8 @@ public class PochiAssignmentServiceImpl implements PochiAssignmentService {
             throw new InvalidPochiAssignmentFilterException();
         }
 
-        Specification<PochiAssignment> specification = (root, query, builder) -> builder.conjunction();
+        Specification<PochiAssignment> specification =
+                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "pochi");
         if (assignmentDate != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("assignmentDate"), assignmentDate));
@@ -167,9 +178,11 @@ public class PochiAssignmentServiceImpl implements PochiAssignmentService {
         dailyStatusPolicy.validateAssignmentAllowed(pochi.getId(), request.getAssignmentDate());
         validateAvailability(request.getAssignmentDate(), pochi.getId(), driver.getId(), request.getShift(), id, false);
 
+        User actor = authenticatedUserProvider.getCurrentUser();
         assignmentMapper.updateEntity(request, assignment);
         assignment.setDriver(driver);
         assignment.setPochi(pochi);
+        assignment.setUpdatedBy(actor);
         try {
             return assignmentMapper.toResponse(assignmentRepository.saveAndFlush(assignment));
         } catch (DataIntegrityViolationException exception) {

@@ -1,5 +1,17 @@
 # Users Module V1 - AdministraPochi
 
+> **Authentication update:** `authentication_authorization.md` defines the current security
+> requirements and supersedes the earlier unauthenticated CRUD descriptions below.
+> `/api/users` is ADMIN-only. `PUT /api/users/{id}/password` resets another user's password,
+> returns 204 without a body, validates at least 8 characters and at most 72 UTF-8 bytes,
+> encodes with BCrypt, and revokes that user's persistent logins in the same transaction.
+> An ADMIN changes their own password through `/api/auth/change-password` instead.
+> Creating a user follows the same password policy. `DELETE /api/users/{id}` remains a soft
+> deletion and transactionally revokes persistent logins; existing sessions are rejected on
+> subsequent requests. Updates, resets, and deactivation lock the target user row so username
+> changes and token revocation remain coherent. Other business endpoints remain blocked
+> until their resource authorization is implemented.
+
 ## Purpose
 
 This document defines the initial `users` module for AdministraPochi and should remain as persistent implementation context for GitHub Copilot and future changes.

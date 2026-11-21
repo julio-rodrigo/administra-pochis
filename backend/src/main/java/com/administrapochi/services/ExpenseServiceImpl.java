@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.ExpenseConflictException;
 import com.administrapochi.exceptions.ExpenseNotFoundException;
 import com.administrapochi.exceptions.ExpenseTypeConflictException;
@@ -7,7 +8,6 @@ import com.administrapochi.exceptions.ExpenseTypeNotFoundException;
 import com.administrapochi.exceptions.InvalidExpenseException;
 import com.administrapochi.exceptions.PochiAssignmentPochiInactiveException;
 import com.administrapochi.exceptions.PochiNotFoundException;
-import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.models.dtos.expenses.CancelExpenseRequest;
 import com.administrapochi.models.dtos.expenses.CreateExpenseRequest;
 import com.administrapochi.models.dtos.expenses.ExpenseResponse;
@@ -21,7 +21,6 @@ import com.administrapochi.models.mappers.ExpenseMapper;
 import com.administrapochi.repositories.ExpenseRepository;
 import com.administrapochi.repositories.ExpenseTypeRepository;
 import com.administrapochi.repositories.PochiRepository;
-import com.administrapochi.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -38,12 +37,10 @@ import java.time.LocalDateTime;
 @Transactional(readOnly = true)
 public class ExpenseServiceImpl implements ExpenseService {
 
-    private static final Integer TEMPORARY_USER_ID = 2;
-
     private final ExpenseRepository expenseRepository;
     private final ExpenseTypeRepository expenseTypeRepository;
     private final PochiRepository pochiRepository;
-    private final UserRepository userRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
     private final ExpenseMapper expenseMapper;
 
     @Override
@@ -52,14 +49,14 @@ public class ExpenseServiceImpl implements ExpenseService {
         validateRequest(request.getExpenseTypeId(), request.getAmount(), request.getExpenseDate());
         ExpenseType expenseType = findExpenseType(request.getExpenseTypeId());
         Pochi pochi = resolvePochi(expenseType, request.getPochiId());
-        User temporaryUser = findTemporaryUser();
+        User actor = authenticatedUserProvider.getCurrentUser();
         LocalDateTime now = LocalDateTime.now();
 
         Expense expense = expenseMapper.toEntity(request);
         expense.setExpenseType(expenseType);
         expense.setPochi(pochi);
-        expense.setPaidByUser(temporaryUser);
-        expense.setRegisteredByUser(temporaryUser);
+        expense.setPaidByUser(actor);
+        expense.setRegisteredByUser(actor);
         expense.setDescription(normalizeNullableText(request.getDescription()));
         expense.setStatus(ExpenseStatus.ACTIVE);
         expense.setCreatedAt(now);
@@ -69,7 +66,11 @@ public class ExpenseServiceImpl implements ExpenseService {
 
     @Override
     public ExpenseResponse findById(Integer id) {
-        return expenseMapper.toResponse(findExpense(id));
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        Expense expense = ownerId == null ? findExpense(id)
+                : expenseRepository.findByIdAndPochiOwnerId(id, ownerId)
+                        .orElseThrow(() -> new ExpenseNotFoundException(id));
+        return expenseMapper.toResponse(expense);
     }
 
     @Override
@@ -81,7 +82,8 @@ public class ExpenseServiceImpl implements ExpenseService {
             LocalDate expenseDateTo,
             Pageable pageable) {
         validateFilters(expenseTypeId, pochiId, expenseDateFrom, expenseDateTo);
-        Specification<Expense> specification = (root, query, builder) -> builder.conjunction();
+        Specification<Expense> specification =
+                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "pochi");
         if (expenseTypeId != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("expenseType").get("id"), expenseTypeId));
@@ -133,13 +135,13 @@ public class ExpenseServiceImpl implements ExpenseService {
         Expense expense = findExpenseForUpdate(id);
         validateExpenseIsActive(expense);
         // TODO: Apply financial closed-period validation when a reusable policy is introduced.
-        User temporaryUser = findTemporaryUser();
+        User actor = authenticatedUserProvider.getCurrentUser();
         LocalDateTime now = LocalDateTime.now();
 
         expense.setStatus(ExpenseStatus.CANCELLED);
         expense.setCancellationReason(request.getCancellationReason().trim());
         expense.setCancelledAt(now);
-        expense.setCancelledByUser(temporaryUser);
+        expense.setCancelledByUser(actor);
         expense.setUpdatedAt(now);
         return expenseMapper.toResponse(expenseRepository.save(expense));
     }
@@ -176,11 +178,6 @@ public class ExpenseServiceImpl implements ExpenseService {
             throw new PochiAssignmentPochiInactiveException(pochiId);
         }
         return pochi;
-    }
-
-    private User findTemporaryUser() {
-        return userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
     }
 
     private void validateRequest(Integer expenseTypeId, BigDecimal amount, LocalDate expenseDate) {

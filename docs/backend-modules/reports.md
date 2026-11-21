@@ -144,9 +144,20 @@ An Owner must not consult an `OPEN` week.
 
 The report must only include Pochis that belong to the requesting Owner. Data belonging exclusively to other Owners must not be exposed.
 
-### 6.3 Temporary authentication limitation
+### 6.3 Current ownership and historical closings
 
-If real authentication and authorization are not yet implemented, follow the project's existing temporary-user strategy. Keep access-control logic separated and easy to replace later. Do not invent a new authentication subsystem inside Reports.
+The current owner is determined by `pochis.owner_id`. Historical closings retain their
+original owner and snapshot, but Owner reports include only Pochis currently owned by
+the requester; pagination and financial totals use the same scope. When a visible
+closing is shared with another current owner or belongs to a former owner, its free-text
+closing comment is withheld because it cannot be attributed to an individual Pochi.
+
+If several visible closings exist for the same week, the optional `ownerId` on the detail
+endpoints selects the historical closing owner. It never grants access to Pochis owned by
+someone else. History and pending-list `ownerId` filters remain restricted to the
+authenticated Owner. A transferred or mixed closing may appear as pending for review,
+but Owner closing remains prohibited unless all snapshot Pochis still belong to its
+historical Owner.
 
 ---
 
@@ -817,7 +828,7 @@ size
 sort
 ```
 
-Owner scope must be obtained from the authenticated/temporary user context, not trusted from an arbitrary Owner ID supplied by the caller, unless the existing Admin workflow explicitly supports selecting an Owner.
+Owner scope must be obtained from the authenticated user context, not trusted from an arbitrary Owner ID supplied by the caller, unless the existing Admin workflow explicitly supports selecting an Owner.
 
 The endpoint returns lightweight history entries, not full weekly details.
 
@@ -1217,7 +1228,7 @@ The Reports module is complete when:
 
 ## 28. Backend Contract Notes
 
-- Reports resolves the existing temporary user and reads its stored role. An Admin may select `ownerId`; a detail request must specify it if more than one Owner has a closing for the week. Owner requests are always scoped to the current Owner.
+- Reports resolves the authenticated user and reads its stored role. An Admin may select `ownerId`; a detail request must specify it if more than one Owner has a closing for the week. Owner requests use the current Owner ID. Current-Pochi ownership filtering remains part of the authorization phase.
 - Operational rows use the Weekly Closing Pochi snapshot. Debt ownership uses the origin week's snapshot when available, otherwise the recorded origin Pochi's Owner. Ambiguous or unlinked payments are excluded and flagged for Admin review. Collections for a verified historical origin outside the current snapshot contain debt activity only.
 - An explicit Pochi Daily Status takes precedence. Without one, the existing daily-status rules resolve a day with assignments to `WORKED`; a day with neither source has a null status. A single assignment is valid.
 - Closing timestamps retain the existing `Instant` type. The report uses the recorded Administration Charge `note` and Debt Payment `notes`. Historical payment balances remain null because they are not stored at registration. A debt origin with two shifts returns both in `originShifts` without inventing a single shift.

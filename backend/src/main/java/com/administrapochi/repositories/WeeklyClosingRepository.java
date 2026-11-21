@@ -20,6 +20,14 @@ public interface WeeklyClosingRepository extends JpaRepository<WeeklyClosing, In
     @EntityGraph(attributePaths = {"owner", "adminClosedBy", "ownerClosedBy"})
     Optional<WeeklyClosing> findDetailsById(Integer id);
 
+    @Query("""
+            SELECT closing FROM WeeklyClosing closing
+            WHERE closing.id = :id AND EXISTS (
+                SELECT snapshot.id FROM WeeklyClosingPochi snapshot
+                WHERE snapshot.weeklyClosing = closing AND snapshot.pochi.owner.id = :ownerId)
+            """)
+    Optional<WeeklyClosing> findVisibleById(@Param("id") Integer id, @Param("ownerId") Integer ownerId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT closing FROM WeeklyClosing closing WHERE closing.id = :id")
     Optional<WeeklyClosing> findDetailsByIdForUpdate(@Param("id") Integer id);
@@ -57,4 +65,17 @@ public interface WeeklyClosingRepository extends JpaRepository<WeeklyClosing, In
             @Param("weekYear") Integer weekYear,
             @Param("weekNumber") Integer weekNumber,
             @Param("status") WeeklyClosingStatus status);
+
+    @Query("""
+            SELECT closing FROM WeeklyClosing closing
+            WHERE EXISTS (SELECT snapshot.id FROM WeeklyClosingPochi snapshot
+                          WHERE snapshot.weeklyClosing = closing AND snapshot.pochi.owner.id = :ownerId)
+              AND (:weekYear IS NULL OR closing.weekYear = :weekYear)
+              AND (:weekNumber IS NULL OR closing.weekNumber = :weekNumber)
+              AND (:status IS NULL OR closing.status = :status)
+            ORDER BY closing.weekStart DESC, closing.id DESC
+            """)
+    List<WeeklyClosing> findAllVisible(
+            @Param("ownerId") Integer ownerId, @Param("weekYear") Integer weekYear,
+            @Param("weekNumber") Integer weekNumber, @Param("status") WeeklyClosingStatus status);
 }

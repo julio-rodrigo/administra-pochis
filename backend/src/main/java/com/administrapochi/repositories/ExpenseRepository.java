@@ -16,4 +16,6 @@ public interface ExpenseRepository extends JpaRepository<Expense, Integer>,
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT expense FROM Expense expense WHERE expense.id = :id")
     Optional<Expense> findByIdForUpdate(@Param("id") Integer id);
+
+    Optional<Expense> findByIdAndPochiOwnerId(Integer id, Integer ownerId);
 }

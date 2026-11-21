@@ -14,6 +14,8 @@ public interface DriverDebtRepository extends
         JpaRepository<DriverDebt, Integer>,
         JpaSpecificationExecutor<DriverDebt> {
 
+    Optional<DriverDebt> findByIdAndSettlementPochiOwnerId(Integer id, Integer ownerId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT debt FROM DriverDebt debt WHERE debt.id = :id")
     Optional<DriverDebt> findByIdForUpdate(@Param("id") Integer id);

@@ -17,4 +17,6 @@ public interface UserService {
     UserResponse update(Integer id, UserUpdateRequest request);
 
     void delete(Integer id);
+
+    void resetPassword(Integer id, String newPassword);
 }

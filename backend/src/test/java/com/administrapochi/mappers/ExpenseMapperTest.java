@@ -17,8 +17,8 @@ class ExpenseMapperTest {
     void mapsNullablePochiAndCancellationFieldsSafely() {
         Expense expense = Expense.builder()
                 .expenseType(ExpenseType.builder().id(4).code("REPAIR").name("Repair").build())
-                .paidByUser(User.builder().id(2).name("Temporary").build())
-                .registeredByUser(User.builder().id(2).name("Temporary").build())
+                .paidByUser(User.builder().id(37).name("Administrator").build())
+                .registeredByUser(User.builder().id(37).name("Administrator").build())
                 .status(ExpenseStatus.ACTIVE)
                 .build();
 

@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidSettlementException;
 import com.administrapochi.exceptions.PochiAssignmentAlreadySettledException;
 import com.administrapochi.exceptions.PochiAssignmentNotFoundException;
@@ -14,6 +15,7 @@ import com.administrapochi.models.entities.PochiAssignment;
 import com.administrapochi.models.entities.PochiDailyStatus;
 import com.administrapochi.models.entities.Settlement;
 import com.administrapochi.models.entities.SettlementRule;
+import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.Shift;
 import com.administrapochi.models.enums.PochiDailyStatusType;
 import com.administrapochi.models.mappers.SettlementMapper;
@@ -23,6 +25,7 @@ import com.administrapochi.repositories.SettlementRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
 import com.administrapochi.repositories.PochiRepository;
 import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -42,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -74,9 +78,18 @@ class SettlementServiceImplTest {
     private PochiDailyStatusRepository dailyStatusRepository;
     @Mock
     private PochiRepository pochiRepository;
+    @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
+    private final User actor = User.builder().id(37)
+            .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
 
     @InjectMocks
     private SettlementServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
+    }
 
     @ParameterizedTest
     @EnumSource(PochiDailyStatusType.class)
@@ -84,7 +97,7 @@ class SettlementServiceImplTest {
         service = new SettlementServiceImpl(settlementRepository, chargeSettlementRepository,
                 assignmentRepository, settlementRuleService, settlementMapper,
                 new PochiDailyStatusPolicy(dailyStatusRepository, pochiRepository),
-                weeklyClosingMovementLockPolicy, entityManager);
+                weeklyClosingMovementLockPolicy, entityManager, authenticatedUserProvider);
         PochiAssignment assignment = assignment(ASSIGNMENT_ID, DRIVER_ID, POCHI_ID, WORK_DATE, Shift.MORNING);
         SettlementCreateRequest request = request(List.of(ASSIGNMENT_ID), "400.00", null);
         when(assignmentRepository.findAllById(request.getPochiAssignmentIds())).thenReturn(List.of(assignment));
@@ -122,6 +135,7 @@ class SettlementServiceImplTest {
         Settlement persisted = settlementCaptor.getValue();
         assertThat(persisted.getDriver()).isSameAs(morning.getDriver());
         assertThat(persisted.getPochi()).isSameAs(morning.getPochi());
+        assertThat(persisted.getCreatedBy()).isSameAs(actor);
         assertThat(persisted.getWorkDate()).isEqualTo(WORK_DATE);
         assertThat(persisted.getExpectedAmount()).isEqualByComparingTo("400.00");
         assertThat(persisted.getAcceptedAmount()).isEqualByComparingTo("400.00");
@@ -274,6 +288,7 @@ class SettlementServiceImplTest {
 
         assertThat(result.getExpectedAmount()).isEqualByComparingTo("400.00");
         assertThat(settlement.getExpectedAmount()).isEqualByComparingTo("400.00");
+        assertThat(settlement.getModifiedBy()).isSameAs(actor);
         verify(settlementMapper).updateEntity(request, settlement);
         verify(settlementRuleService, never()).resolveApplicableRule(any(), any(), any());
     }

@@ -1,10 +1,9 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.ReportAccessDeniedException;
-import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.enums.WeeklyClosingStatus;
-import com.administrapochi.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -14,12 +13,10 @@ import java.util.List;
 @RequiredArgsConstructor
 class ReportAccess {
 
-    private static final Integer TEMPORARY_USER_ID = 2;
-    private final UserRepository userRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
 
     Scope resolve(Integer requestedOwnerId) {
-        var user = userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
+        var user = authenticatedUserProvider.getCurrentUser();
         if (user.getRole() == UserRole.ADMIN) {
             return new Scope(requestedOwnerId, true);
         }

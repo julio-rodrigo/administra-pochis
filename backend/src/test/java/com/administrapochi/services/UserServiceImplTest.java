@@ -1,5 +1,8 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
+import com.administrapochi.configurations.PersistentLoginRepository;
+import com.administrapochi.exceptions.InvalidAuthenticationRequestException;
 import com.administrapochi.models.dtos.users.UserCreateRequest;
 import com.administrapochi.models.dtos.users.UserResponse;
 import com.administrapochi.models.dtos.users.UserUpdateRequest;
@@ -17,6 +20,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,6 +52,12 @@ class UserServiceImplTest {
 
     @Mock
     private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private PersistentLoginRepository persistentLogins;
+
+    @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
 
     @InjectMocks
     private UserServiceImpl userService;
@@ -153,7 +164,7 @@ class UserServiceImplTest {
         UserUpdateRequest request = updateRequest("Updated name", "updated");
         request.setPhone("5551234567");
         request.setRole(UserRole.ADMIN);
-        when(userRepository.findById(1)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
         when(userRepository.existsByUsername("updated")).thenReturn(false);
         doAnswer(invocation -> {
             UserUpdateRequest changes = invocation.getArgument(0);
@@ -189,7 +200,7 @@ class UserServiceImplTest {
     void updateThrowsUsernameAlreadyExistsExceptionWhenAnotherUserUsesUsername() {
         User user = existingUser();
         UserUpdateRequest request = updateRequest("Updated name", "taken");
-        when(userRepository.findById(1)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
         when(userRepository.existsByUsername("taken")).thenReturn(true);
 
         UsernameAlreadyExistsException exception = assertThrows(
@@ -206,13 +217,13 @@ class UserServiceImplTest {
     @Test
     void updateThrowsUserNotFoundExceptionWithoutUpdatingOrPersisting() {
         UserUpdateRequest request = updateRequest("Updated name", "updated");
-        when(userRepository.findById(1)).thenReturn(Optional.empty());
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.empty());
 
         UserNotFoundException exception = assertThrows(
                 UserNotFoundException.class, () -> userService.update(1, request));
 
         assertEquals("User with id 1 was not found", exception.getMessage());
-        verify(userRepository).findById(1);
+        verify(userRepository).findByIdForUpdate(1);
         verifyNoMoreInteractions(userRepository);
         verifyNoInteractions(userMapper, passwordEncoder);
     }
@@ -222,7 +233,7 @@ class UserServiceImplTest {
         User user = existingUser();
         UserUpdateRequest request = updateRequest("Updated name", "original");
         UserResponse response = responseFor(user);
-        when(userRepository.findById(1)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
         when(userRepository.save(user)).thenReturn(user);
         when(userMapper.toResponse(user)).thenReturn(response);
 
@@ -239,7 +250,7 @@ class UserServiceImplTest {
         User user = existingUser();
         UserUpdateRequest request = updateRequest("Updated name", null);
         UserResponse response = responseFor(user);
-        when(userRepository.findById(1)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
         when(userRepository.save(user)).thenReturn(user);
         when(userMapper.toResponse(user)).thenReturn(response);
 
@@ -254,7 +265,7 @@ class UserServiceImplTest {
     @Test
     void deleteMarksUserInactiveAndSavesWithoutPhysicallyDeleting() {
         User user = existingUser();
-        when(userRepository.findById(1)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
         when(userRepository.save(user)).thenAnswer(invocation -> {
             User persistedUser = invocation.getArgument(0);
             assertSame(user, persistedUser);
@@ -271,21 +282,22 @@ class UserServiceImplTest {
                 () -> assertEquals("original", user.getUsername()),
                 () -> assertEquals("existing-hash", user.getPasswordHash()),
                 () -> assertEquals(Instant.parse("2026-01-01T00:00:00Z"), user.getCreatedAt()));
-        verify(userRepository).findById(1);
+        verify(userRepository).findByIdForUpdate(1);
         verify(userRepository).save(user);
+        verify(persistentLogins).removeUserTokens("original");
         verifyNoMoreInteractions(userRepository);
         verifyNoInteractions(userMapper, passwordEncoder);
     }
 
     @Test
     void deleteThrowsUserNotFoundExceptionWithoutPersistingOrDeleting() {
-        when(userRepository.findById(1)).thenReturn(Optional.empty());
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.empty());
 
         UserNotFoundException exception = assertThrows(
                 UserNotFoundException.class, () -> userService.delete(1));
 
         assertEquals("User with id 1 was not found", exception.getMessage());
-        verify(userRepository).findById(1);
+        verify(userRepository).findByIdForUpdate(1);
         verifyNoMoreInteractions(userRepository);
         verifyNoInteractions(userMapper, passwordEncoder);
     }
@@ -294,15 +306,62 @@ class UserServiceImplTest {
     void deleteKeepsAlreadyInactiveUserInactive() {
         User user = existingUser();
         user.setActive(false);
-        when(userRepository.findById(1)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
 
         userService.delete(1);
 
         assertFalse(user.getActive());
-        verify(userRepository).findById(1);
+        verify(userRepository).findByIdForUpdate(1);
         verify(userRepository).save(user);
+        verify(persistentLogins).removeUserTokens("original");
         verifyNoMoreInteractions(userRepository);
         verifyNoInteractions(userMapper, passwordEncoder);
+    }
+
+    @Test
+    void resetPasswordEncodesAndRevokesTargetTokens() {
+        User user = existingUser();
+        when(authenticatedUserProvider.getCurrentUserId()).thenReturn(2);
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
+        when(passwordEncoder.encode("new-password")).thenReturn("new-hash");
+
+        userService.resetPassword(1, "new-password");
+
+        assertEquals("new-hash", user.getPasswordHash());
+        verify(userRepository).save(user);
+        verify(persistentLogins).removeUserTokens("original");
+    }
+
+    @Test
+    void revocationFailuresPropagateOnResetAndDeactivation() {
+        User user = existingUser();
+        when(authenticatedUserProvider.getCurrentUserId()).thenReturn(2);
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(user));
+        when(passwordEncoder.encode("new-password")).thenReturn("new-hash");
+        doThrow(new IllegalStateException("database failure"))
+                .when(persistentLogins).removeUserTokens("original");
+        assertThrows(IllegalStateException.class, () -> userService.resetPassword(1, "new-password"));
+        assertThrows(IllegalStateException.class, () -> userService.delete(1));
+    }
+
+    @Test
+    void resetRejectsSelfAndInvalidPasswords() {
+        when(authenticatedUserProvider.getCurrentUserId()).thenReturn(1, 2, 2);
+        assertThrows(AccessDeniedException.class, () -> userService.resetPassword(1, "new-password"));
+        when(userRepository.findByIdForUpdate(1)).thenReturn(Optional.of(existingUser()));
+        assertThrows(InvalidAuthenticationRequestException.class, () -> userService.resetPassword(1, "short"));
+        assertThrows(InvalidAuthenticationRequestException.class, () -> userService.resetPassword(1, "é".repeat(37)));
+        verify(userRepository, never()).save(any());
+        verifyNoInteractions(persistentLogins, passwordEncoder);
+    }
+
+    @Test
+    void createRejectsInvalidPassword() {
+        UserCreateRequest request = createRequest();
+        request.setPassword("short");
+        assertThrows(InvalidAuthenticationRequestException.class, () -> userService.create(request));
+        verify(userRepository, never()).save(any());
+        verifyNoInteractions(passwordEncoder, userMapper);
     }
 
     @ParameterizedTest

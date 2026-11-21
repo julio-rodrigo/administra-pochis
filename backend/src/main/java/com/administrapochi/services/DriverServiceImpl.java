@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.models.dtos.drivers.DriverCreateRequest;
 import com.administrapochi.models.dtos.drivers.DriverResponse;
 import com.administrapochi.models.dtos.drivers.DriverUpdateRequest;
@@ -24,10 +25,14 @@ public class DriverServiceImpl implements DriverService {
 
     private final DriverRepository driverRepository;
     private final DriverMapper driverMapper;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
     public List<DriverResponse> findAll() {
-        return driverMapper.toResponseList(driverRepository.findAllByDeletedFalseOrderByIdAsc());
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        return driverMapper.toResponseList(ownerId == null
+                ? driverRepository.findAllByDeletedFalseOrderByIdAsc()
+                : driverRepository.findVisibleByOwner(ownerId));
     }
 
     @Override
@@ -38,7 +43,11 @@ public class DriverServiceImpl implements DriverService {
 
     @Override
     public DriverResponse findById(Integer id) {
-        return driverMapper.toResponse(findDriver(id));
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        Driver driver = ownerId == null ? findDriver(id)
+                : driverRepository.findVisibleById(id, ownerId)
+                        .orElseThrow(() -> new DriverNotFoundException(id));
+        return driverMapper.toResponse(driver);
     }
 
     @Override

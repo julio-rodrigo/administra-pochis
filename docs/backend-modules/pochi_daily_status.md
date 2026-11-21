@@ -286,7 +286,7 @@ Requirements:
 - Do not expose JPA entities directly from the controller.
 - Avoid Lombok-generated equality methods that recursively traverse JPA relationships.
 - Follow the auditing pattern already used by the project.
-- The current project may still use `TEMPORARY_USER_ID = 1` while authentication is pending. Reuse the current established mechanism; do not generate authentication/security classes.
+- Resolve `createdBy` and `updatedBy` through `AuthenticatedUserProvider`.
 
 ---
 
@@ -605,7 +605,7 @@ Important rules:
 - Add validation in both directions: daily-status creation/update and assignment creation/update.
 - Block Settlements and Administration Charges for all three persisted statuses.
 - Do not create zero-value financial records.
-- Reuse the current user/auditing approach, including the existing temporary user mechanism if authentication is not implemented.
+- Use the authenticated user provider for audit actors.
 - Do not generate authentication or security classes.
 - Always use `Pochi` / `pochi`; never use `Vehicle` / `vehicle`.
 - Add comprehensive tests and run the complete test suite.

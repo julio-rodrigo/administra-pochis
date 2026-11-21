@@ -1,6 +1,8 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidWeeklyClosingException;
+import com.administrapochi.exceptions.ReportAccessDeniedException;
 import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.exceptions.WeeklyClosingConflictException;
 import com.administrapochi.exceptions.WeeklyClosingIncompleteException;
@@ -15,6 +17,7 @@ import com.administrapochi.models.entities.User;
 import com.administrapochi.models.entities.WeeklyClosing;
 import com.administrapochi.models.entities.WeeklyClosingPochi;
 import com.administrapochi.models.entities.WeeklyClosingReopen;
+import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.enums.WeeklyClosingStatus;
 import com.administrapochi.models.mappers.WeeklyClosingMapper;
 import com.administrapochi.repositories.PochiAssignmentRepository;
@@ -27,6 +30,7 @@ import com.administrapochi.repositories.WeeklyClosingRepository;
 import com.administrapochi.repositories.WeeklyClosingReopenRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -41,12 +45,11 @@ import java.util.Set;
 @Transactional(readOnly = true)
 public class WeeklyClosingServiceImpl implements WeeklyClosingService {
 
-    private static final Integer TEMPORARY_USER_ID = 2;
-
     private final WeeklyClosingRepository weeklyClosingRepository;
     private final WeeklyClosingPochiRepository weeklyClosingPochiRepository;
     private final WeeklyClosingReopenRepository weeklyClosingReopenRepository;
     private final UserRepository userRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
     private final PochiRepository pochiRepository;
     private final PochiAssignmentRepository assignmentRepository;
     private final PochiDailyStatusRepository dailyStatusRepository;
@@ -126,8 +129,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
             throw new WeeklyClosingIncompleteException(completeness.getUnresolvedDays());
         }
 
-        User actor = userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
+        User actor = authenticatedUserProvider.getCurrentUser();
         Instant closedAt = Instant.now();
         closing.setStatus(WeeklyClosingStatus.ADMIN_CLOSED);
         closing.setAdminClosedBy(actor);
@@ -143,8 +145,35 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
     @Override
     @Transactional
     public WeeklyClosingResponse closeByOwner(Integer id) {
+        User actor = authenticatedUserProvider.getCurrentUser();
+        if (actor.getRole() != UserRole.OWNER) {
+            throw new AccessDeniedException("Only an Owner can perform Owner closing.");
+        }
         WeeklyClosing closing = weeklyClosingRepository.findDetailsByIdForUpdate(id)
                 .orElseThrow(() -> new WeeklyClosingNotFoundException(id));
+        if (!actor.getId().equals(closing.getOwner().getId())) {
+            throw new WeeklyClosingNotFoundException(id);
+        }
+        List<WeeklyClosingPochi> snapshots =
+                weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(id);
+        if (snapshots.isEmpty()) {
+            throw new WeeklyClosingConflictException("A weekly closing must contain at least one Pochi.");
+        }
+        long ownedCount = 0;
+        for (WeeklyClosingPochi snapshot : snapshots) {
+            Pochi pochi = pochiRepository.findByIdForUpdate(snapshot.getPochi().getId())
+                    .orElseThrow(() -> new WeeklyClosingNotFoundException(id));
+            if (actor.getId().equals(pochi.getOwner().getId())) {
+                ownedCount++;
+            }
+        }
+        if (ownedCount == 0) {
+            throw new WeeklyClosingNotFoundException(id);
+        }
+        if (ownedCount != snapshots.size()) {
+            throw new WeeklyClosingConflictException(
+                    "Owner closing is not permitted when a Pochi has changed owner.");
+        }
         if (closing.getStatus() != WeeklyClosingStatus.ADMIN_CLOSED) {
             throw new WeeklyClosingConflictException(
                     "Only an ADMIN_CLOSED weekly closing can be closed by Owner");
@@ -166,15 +195,12 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
                             + requiredAction);
         }
 
-        User actor = userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
         Instant closedAt = Instant.now();
         closing.setStatus(WeeklyClosingStatus.OWNER_CLOSED);
         closing.setOwnerClosedBy(actor);
         closing.setOwnerClosedAt(closedAt);
         weeklyClosingRepository.save(closing);
-        closing.setPochiSnapshots(
-                weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(id));
+        closing.setPochiSnapshots(snapshots);
         return toResponse(closing).toBuilder()
                 .reopens(weeklyClosingReopenRepository
                         .findAllByWeeklyClosing_IdOrderByReopenedAtAscIdAsc(id).stream()
@@ -200,8 +226,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
                     "Only an ADMIN_CLOSED weekly closing can be reopened");
         }
 
-        User actor = userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
+        User actor = authenticatedUserProvider.getCurrentUser();
         WeeklyClosingReopen reopen = WeeklyClosingReopen.builder()
                 .weeklyClosing(closing)
                 .reopenedBy(actor)
@@ -246,28 +271,58 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
 
     @Override
     public WeeklyClosingResponse findById(Integer id) {
-        WeeklyClosing closing = weeklyClosingRepository.findDetailsById(id)
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        WeeklyClosing closing = (ownerId == null ? weeklyClosingRepository.findDetailsById(id)
+                : weeklyClosingRepository.findVisibleById(id, ownerId))
                 .orElseThrow(() -> new WeeklyClosingNotFoundException(id));
-        closing.setPochiSnapshots(weeklyClosingPochiRepository
-                .findAllByWeeklyClosing_IdOrderByPochi_IdAsc(id));
-        return toResponse(closing).toBuilder()
-                .reopens(weeklyClosingReopenRepository
-                        .findAllByWeeklyClosing_IdOrderByReopenedAtAscIdAsc(id).stream()
-                        .map(mapper::toReopenResponse)
-                        .toList())
-                .build();
+        closing.setPochiSnapshots(visibleSnapshots(id, ownerId));
+        boolean metadataVisible = ownerId == null
+                || OwnerScope.hasExclusiveClosingMetadata(closing, ownerId, weeklyClosingPochiRepository);
+        var response = toResponse(closing).toBuilder();
+        if (!metadataVisible) {
+            response.closingComment(null).reopens(List.of());
+        } else {
+            response.reopens(weeklyClosingReopenRepository
+                    .findAllByWeeklyClosing_IdOrderByReopenedAtAscIdAsc(id).stream()
+                    .map(mapper::toReopenResponse).toList());
+        }
+        if (ownerId != null && !ownerId.equals(closing.getOwner().getId())) {
+            response.ownerName(null);
+        }
+        return response.build();
     }
 
     @Override
     public List<WeeklyClosingResponse> findAll(
             Integer ownerId, Integer weekYear, Integer weekNumber, WeeklyClosingStatus status) {
-        return weeklyClosingRepository.findAllFiltered(ownerId, weekYear, weekNumber, status).stream()
+        Integer actorOwnerId = OwnerScope.ownerId(authenticatedUserProvider);
+        if (actorOwnerId != null && ownerId != null && !actorOwnerId.equals(ownerId)) {
+            throw new ReportAccessDeniedException("Closings for another Owner are not accessible.");
+        }
+        List<WeeklyClosing> closings = actorOwnerId == null
+                ? weeklyClosingRepository.findAllFiltered(ownerId, weekYear, weekNumber, status)
+                : weeklyClosingRepository.findAllVisible(actorOwnerId, weekYear, weekNumber, status);
+        return closings.stream()
                 .map(closing -> {
-                    closing.setPochiSnapshots(weeklyClosingPochiRepository
-                            .findAllByWeeklyClosing_IdOrderByPochi_IdAsc(closing.getId()));
-                    return toResponse(closing);
+                    closing.setPochiSnapshots(visibleSnapshots(closing.getId(), actorOwnerId));
+                    var response = toResponse(closing).toBuilder();
+                    if (actorOwnerId != null
+                            && !OwnerScope.hasExclusiveClosingMetadata(closing, actorOwnerId, weeklyClosingPochiRepository)) {
+                        response.closingComment(null);
+                    }
+                    if (actorOwnerId != null && !actorOwnerId.equals(closing.getOwner().getId())) {
+                        response.ownerName(null);
+                    }
+                    return response.build();
                 })
                 .toList();
+    }
+
+    private List<WeeklyClosingPochi> visibleSnapshots(Integer closingId, Integer ownerId) {
+        return ownerId == null
+                ? weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(closingId)
+                : weeklyClosingPochiRepository.findAllByWeeklyClosing_IdAndPochi_Owner_IdOrderByPochi_IdAsc(
+                        closingId, ownerId);
     }
 
     private WeeklyClosingResponse toResponse(WeeklyClosing closing) {

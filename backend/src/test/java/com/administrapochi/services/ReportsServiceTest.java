@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidWeeklyClosingException;
 import com.administrapochi.exceptions.ReportAccessDeniedException;
 import com.administrapochi.exceptions.WeeklyClosingNotFoundException;
@@ -9,9 +10,9 @@ import com.administrapochi.models.entities.*;
 import com.administrapochi.models.enums.*;
 import com.administrapochi.models.mappers.ReportsMapper;
 import com.administrapochi.repositories.ReportReadRepository;
+import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import com.administrapochi.repositories.ReportReadRepository.AmountById;
 import com.administrapochi.repositories.ReportReadRepository.DatedId;
-import com.administrapochi.repositories.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,13 +43,14 @@ class ReportsServiceTest {
     private static final int OWNER_ID = 12;
 
     @Mock private ReportReadRepository repository;
-    @Mock private UserRepository users;
+    @Mock private AuthenticatedUserProvider users;
+    @Mock private WeeklyClosingPochiRepository closingPochis;
     private ReportsService reports;
 
     @BeforeEach
     void setUp() {
         reports = new ReportsService(repository, new ReportAccess(users),
-                new WeeklyReportAssembler(Mappers.getMapper(ReportsMapper.class)));
+                new WeeklyReportAssembler(Mappers.getMapper(ReportsMapper.class)), closingPochis);
     }
 
     @ParameterizedTest
@@ -70,7 +72,7 @@ class ReportsServiceTest {
         actor(UserRole.OWNER);
         week(2, WeeklyClosingStatus.OPEN);
         assertThatThrownBy(() -> reports.weekly(null, 2026, 47)).isInstanceOf(ReportAccessDeniedException.class);
-        assertThatThrownBy(() -> reports.weekly(OWNER_ID, 2026, 47)).isInstanceOf(ReportAccessDeniedException.class);
+        assertThatThrownBy(() -> reports.weekly(OWNER_ID, 2026, 47)).isInstanceOf(WeeklyClosingNotFoundException.class);
         verify(repository, never()).findSnapshotPochis(any());
         verify(repository, never()).findWeek(eq(OWNER_ID), any(), any(), any());
     }
@@ -221,12 +223,27 @@ class ReportsServiceTest {
     void ownerReadsOnlyItsSnapshotAndDoesNotAccessUnscopedWarnings() {
         actor(UserRole.OWNER);
         week(2, WeeklyClosingStatus.ADMIN_CLOSED);
-        when(repository.findSnapshotPochis(CLOSING_ID))
+        when(repository.findVisibleSnapshotPochis(CLOSING_ID, 2))
                 .thenReturn(List.of(Pochi.builder().id(1).economicNumber("82").build()));
         assertThat(reports.weekly(null, 2026, 47).pochis()).extracting(p -> p.pochiId()).containsExactly(1);
         verify(repository).findExpenses(List.of(1), START, END);
         verify(repository, never()).findUnresolvedPayments(any(), any());
         verify(repository, never()).findGlobalExpenses(any(), any());
+    }
+
+    @Test
+    void ownerCanSelectHistoricalClosingOnlyWhenItContainsCurrentlyOwnedPochis() {
+        actor(UserRole.OWNER);
+        when(repository.findVisibleWeek(2, OWNER_ID, START, END, PageRequest.of(0, 2)))
+                .thenReturn(List.of(closing(OWNER_ID, WeeklyClosingStatus.OWNER_CLOSED)));
+        when(repository.findVisibleSnapshotPochis(CLOSING_ID, 2))
+                .thenReturn(List.of(Pochi.builder().id(1).economicNumber("82").build()));
+        var report = reports.weekly(OWNER_ID, 2026, 47);
+        assertThat(report.closing().ownerId()).isEqualTo(OWNER_ID);
+        assertThat(report.pochis()).extracting(p -> p.pochiId()).containsExactly(1);
+        verify(repository, never()).findWeek(any(), any(), any(), any());
+        verify(repository, never()).findSnapshotPochis(any());
+        verify(repository, never()).findPayments(any());
     }
 
     @Test
@@ -236,14 +253,14 @@ class ReportsServiceTest {
         var sorted = PageRequest.of(0, 5, Sort.by(Sort.Direction.DESC, "weekStart", "id"));
         var closed = closing(2, WeeklyClosingStatus.ADMIN_CLOSED);
         var ownerStatuses = List.of(WeeklyClosingStatus.ADMIN_CLOSED, WeeklyClosingStatus.OWNER_CLOSED);
-        when(repository.findHistory(2, ownerStatuses, 2026, START, END, sorted))
+        when(repository.findVisibleHistory(2, ownerStatuses, 2026, START, END, sorted))
                 .thenReturn(new PageImpl<>(List.of(closed), sorted, 1));
-        when(repository.findHistory(2, List.of(WeeklyClosingStatus.ADMIN_CLOSED), null, null, null, sorted))
+        when(repository.findVisibleHistory(2, List.of(WeeklyClosingStatus.ADMIN_CLOSED), null, null, null, sorted))
                 .thenReturn(new PageImpl<>(List.of(closed), sorted, 1));
-        when(repository.sumAcceptedSettlements(List.of(CLOSING_ID))).thenReturn(List.of(amount(CLOSING_ID, "90.55")));
-        when(repository.sumPayments(List.of(CLOSING_ID))).thenReturn(List.of(amount(CLOSING_ID, "25.93")));
-        when(repository.sumCharges(List.of(CLOSING_ID))).thenReturn(List.of(amount(CLOSING_ID, "10.20")));
-        when(repository.sumExpenses(List.of(CLOSING_ID))).thenReturn(List.of(amount(CLOSING_ID, "1.25")));
+        when(repository.sumVisibleAcceptedSettlements(List.of(CLOSING_ID), 2)).thenReturn(List.of(amount(CLOSING_ID, "90.55")));
+        when(repository.sumVisiblePayments(List.of(CLOSING_ID), 2)).thenReturn(List.of(amount(CLOSING_ID, "25.93")));
+        when(repository.sumVisibleCharges(List.of(CLOSING_ID), 2)).thenReturn(List.of(amount(CLOSING_ID, "10.20")));
+        when(repository.sumVisibleExpenses(List.of(CLOSING_ID), 2)).thenReturn(List.of(amount(CLOSING_ID, "1.25")));
 
         var history = reports.history(null, 2026, null, START, END, page);
         assertThat(history.getTotalElements()).isEqualTo(1);
@@ -256,12 +273,17 @@ class ReportsServiceTest {
     }
 
     private void actor(UserRole role) {
-        when(users.findById(2)).thenReturn(Optional.of(User.builder().id(2).role(role).build()));
+        when(users.getCurrentUser()).thenReturn(User.builder().id(2).role(role).build());
     }
 
     private void week(Integer ownerId, WeeklyClosingStatus status) {
-        when(repository.findWeek(ownerId, START, END, PageRequest.of(0, 2)))
-                .thenReturn(List.of(closing(ownerId, status)));
+        if (ownerId == 2) {
+            when(repository.findVisibleWeek(2, null, START, END, PageRequest.of(0, 2)))
+                    .thenReturn(List.of(closing(ownerId, status)));
+        } else {
+            when(repository.findWeek(ownerId, START, END, PageRequest.of(0, 2)))
+                    .thenReturn(List.of(closing(ownerId, status)));
+        }
     }
 
     private static WeeklyClosing closing(Integer ownerId, WeeklyClosingStatus status) {

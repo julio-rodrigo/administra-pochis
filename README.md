@@ -96,6 +96,52 @@ Para detenerlos:
 docker compose down
 ```
 
+### Autenticación del backend
+
+ADMIN tiene acceso global a los endpoints de negocio, sujeto a las reglas existentes.
+OWNER puede consultar su perfil y los recursos vinculados a sus Pochis actuales, cambiar su
+contraseña y cerrar un Weekly Closing elegible propio. Los listados, conteos y reportes se
+filtran en el backend por `pochis.owner_id`; al cambiar el propietario también cambia el
+acceso al historial. Los gastos sin Pochi y las deudas sin relación demostrable con un
+Pochi no son visibles para OWNER. Licencias, ausencias y catálogos administrativos siguen
+restringidos a ADMIN.
+
+El cierre requiere que todos los Pochis incluidos sigan perteneciendo al OWNER histórico
+del cierre. En cierres con Pochis transferidos se limitan los datos y totales al ownership
+actual y se ocultan comentarios y reaperturas que podrían referirse a otros Pochis. Para
+detalles de reportes de una semana con varios cierres visibles, el parámetro `ownerId`
+selecciona el propietario histórico del cierre, sin ampliar el scope de Pochis accesibles.
+Los reportes OWNER solo incluyen cierres `ADMIN_CLOSED` o `OWNER_CLOSED`.
+Las reglas actuales del reporte excluyen los gastos globales de los totales; no les asignan
+un Pochi ni un propietario. Las deudas y sus pagos solo son visibles para OWNER cuando
+existe la relación `deuda → settlement → Pochi` y el Pochi le pertenece actualmente.
+PostgreSQL debe contener la tabla
+`persistent_logins` descrita en `docs/backend-modules/authentication_authorization.md`.
+
+Configure `REMEMBER_ME_KEY` con un secreto aleatorio largo y persistente, sin guardarlo en el
+repositorio. Las cookies son seguras por defecto; únicamente para HTTP local configure
+`SECURITY_COOKIE_SECURE=false`. Detrás de un proxy confiable que reemplace las cabeceras
+reenviadas, configure `FORWARD_HEADERS_STRATEGY=framework`; no confíe en esas cabeceras
+directamente desde Internet. No habilite logs de solicitudes, parámetros JDBC ni tokens.
+
+El cliente obtiene el token CSRF mediante `GET /api/auth/csrf` y envía el valor recibido en el
+header indicado por la respuesta para cada operación que modifica datos. Debe obtener un token
+nuevo después de iniciar o cerrar sesión. La sesión vence tras 30 minutos de inactividad y
+Remember Me dura siete días; cambiar la contraseña mantiene la sesión actual.
+Un ADMIN puede restablecer la contraseña de otro usuario con `PUT /api/users/{id}/password`
+enviando `newPassword`; la respuesta no incluye la contraseña y se revocan todos los tokens
+Remember Me del usuario objetivo. La desactivación de un usuario también revoca esos tokens.
+Los servicios obtienen la identidad autenticada mediante `AuthenticatedUserProvider`, que
+resuelve el usuario actual desde la base de datos y rechaza usuarios inexistentes o inactivos.
+Los campos de auditoría de negocio se asignan con la identidad autenticada; los filtros y
+los IDs de propietarios de recursos siguen representando objetivos de la operación.
+
+Para la prueba concurrente de bootstrap, use una base PostgreSQL **aislada** y configure
+`AUTH_TEST_POSTGRES_URL`, `AUTH_TEST_POSTGRES_USER` y `AUTH_TEST_POSTGRES_PASSWORD`. La prueba
+crea y elimina un esquema temporal propio; sin esas variables queda omitida.
+Las pruebas de integración de ownership y revocación de Remember Me utilizan H2 en memoria
+aislada; no sustituyen la prueba concurrente específica de PostgreSQL.
+
 ## 💾 Persistencia
 
 PostgreSQL utiliza un volumen de Docker para mantener los datos aunque el contenedor sea eliminado o recreado.

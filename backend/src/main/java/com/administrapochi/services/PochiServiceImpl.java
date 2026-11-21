@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.models.dtos.pochis.CreatePochiRequest;
 import com.administrapochi.models.dtos.pochis.PochiResponse;
 import com.administrapochi.models.dtos.pochis.UpdatePochiRequest;
@@ -10,6 +11,7 @@ import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.models.mappers.PochiMapper;
 import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.entities.User;
+import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.repositories.PochiRepository;
 import com.administrapochi.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -29,15 +31,24 @@ public class PochiServiceImpl implements PochiService {
     private final PochiRepository pochiRepository;
     private final PochiMapper pochiMapper;
     private final UserRepository userRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
     public List<PochiResponse> findAll() {
-        return pochiMapper.toResponseList(pochiRepository.findAll());
+        User actor = authenticatedUserProvider.getCurrentUser();
+        return pochiMapper.toResponseList(actor.getRole() == UserRole.ADMIN
+                ? pochiRepository.findAll()
+                : pochiRepository.findAllByOwner_IdOrderByIdAsc(actor.getId()));
     }
 
     @Override
     public PochiResponse findById(Integer id) {
-        return pochiMapper.toResponse(findPochi(id));
+        User actor = authenticatedUserProvider.getCurrentUser();
+        Pochi pochi = actor.getRole() == UserRole.ADMIN
+                ? findPochi(id)
+                : pochiRepository.findByIdAndOwner_Id(id, actor.getId())
+                        .orElseThrow(() -> new PochiNotFoundException(id));
+        return pochiMapper.toResponse(pochi);
     }
 
     @Override

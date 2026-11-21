@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidSettlementException;
 import com.administrapochi.exceptions.InvalidSettlementFilterException;
 import com.administrapochi.exceptions.AdministrationChargeConflictException;
@@ -50,6 +51,7 @@ public class SettlementServiceImpl implements SettlementService {
     private final PochiDailyStatusPolicy dailyStatusPolicy;
     private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
     private final EntityManager entityManager;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
     @Transactional
@@ -96,6 +98,7 @@ public class SettlementServiceImpl implements SettlementService {
                 .acceptedAmount(request.getAcceptedAmount())
                 .adjustmentReason(request.getAdjustmentReason())
                 .notes(request.getNotes())
+                .createdBy(authenticatedUserProvider.getCurrentUser())
                 .pochiAssignments(new HashSet<>(assignments))
                 .build();
 
@@ -111,7 +114,11 @@ public class SettlementServiceImpl implements SettlementService {
 
     @Override
     public SettlementResponse findById(Integer id) {
-        return settlementMapper.toResponse(findSettlement(id));
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        Settlement settlement = ownerId == null ? findSettlement(id)
+                : settlementRepository.findByIdAndPochiOwnerId(id, ownerId)
+                        .orElseThrow(() -> new SettlementNotFoundException(id));
+        return settlementMapper.toResponse(settlement);
     }
 
     @Override
@@ -127,7 +134,8 @@ public class SettlementServiceImpl implements SettlementService {
             throw new InvalidSettlementFilterException();
         }
 
-        Specification<Settlement> specification = (root, query, builder) -> builder.conjunction();
+        Specification<Settlement> specification =
+                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "pochi");
         if (driverId != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("driver").get("id"), driverId));
@@ -160,7 +168,9 @@ public class SettlementServiceImpl implements SettlementService {
         validateRequestAmounts(request.getAcceptedAmount());
         validateAdjustment(request.getAcceptedAmount(), settlement.getExpectedAmount(),
                 request.getAdjustmentReason());
+        var actor = authenticatedUserProvider.getCurrentUser();
         settlementMapper.updateEntity(request, settlement);
+        settlement.setModifiedBy(actor);
         return settlementMapper.toResponse(settlementRepository.save(settlement));
     }
 

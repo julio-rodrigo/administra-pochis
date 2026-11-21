@@ -3,6 +3,7 @@ package com.administrapochi.controllers;
 import com.administrapochi.models.dtos.users.UserCreateRequest;
 import com.administrapochi.models.dtos.users.UserResponse;
 import com.administrapochi.models.dtos.users.UserUpdateRequest;
+import com.administrapochi.models.dtos.users.UserPasswordResetRequest;
 import com.administrapochi.services.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -51,6 +52,13 @@ public class UserController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Integer id) {
         userService.delete(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/{id}/password")
+    public ResponseEntity<Void> resetPassword(
+            @PathVariable Integer id, @Valid @RequestBody UserPasswordResetRequest request) {
+        userService.resetPassword(id, request.newPassword());
         return ResponseEntity.noContent().build();
     }
 }

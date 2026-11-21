@@ -1,9 +1,9 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidPochiDailyStatusException;
 import com.administrapochi.exceptions.PochiDailyStatusConflictException;
 import com.administrapochi.exceptions.PochiDailyStatusNotFoundException;
-import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.models.dtos.pochidailystatuses.PochiDailyStatusCreateRequest;
 import com.administrapochi.models.dtos.pochidailystatuses.PochiDailyStatusResponse;
 import com.administrapochi.models.dtos.pochidailystatuses.PochiDailyStatusUpdateRequest;
@@ -16,7 +16,6 @@ import com.administrapochi.repositories.AdministrationChargeRepository;
 import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
 import com.administrapochi.repositories.SettlementRepository;
-import com.administrapochi.repositories.UserRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -35,14 +34,13 @@ import java.time.LocalDateTime;
 @Transactional(readOnly = true)
 public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
 
-    private static final Integer TEMPORARY_USER_ID = 2;
     private static final String UNIQUE_CONSTRAINT = "uq_pochi_daily_status_pochi_date";
 
     private final PochiDailyStatusRepository dailyStatusRepository;
     private final PochiAssignmentRepository assignmentRepository;
     private final SettlementRepository settlementRepository;
     private final AdministrationChargeRepository chargeRepository;
-    private final UserRepository userRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
     private final PochiDailyStatusMapper mapper;
     private final PochiDailyStatusPolicy dailyStatusPolicy;
     private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
@@ -61,7 +59,7 @@ public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
             throw duplicateStatus();
         }
         validateCompatibility(pochi.getId(), request.getStatusDate(), request.getStatus());
-        User user = findTemporaryUser();
+        User user = authenticatedUserProvider.getCurrentUser();
         PochiDailyStatus dailyStatus = mapper.toEntity(request);
         dailyStatus.setPochi(pochi);
         dailyStatus.setComment(comment);
@@ -72,7 +70,11 @@ public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
 
     @Override
     public PochiDailyStatusResponse findById(Integer id) {
-        return mapper.toResponse(findDailyStatus(id));
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        PochiDailyStatus dailyStatus = ownerId == null ? findDailyStatus(id)
+                : dailyStatusRepository.findByIdAndPochiOwnerId(id, ownerId)
+                        .orElseThrow(() -> new PochiDailyStatusNotFoundException(id));
+        return mapper.toResponse(dailyStatus);
     }
 
     @Override
@@ -83,7 +85,8 @@ public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
                 || (statusDate != null && (dateFrom != null || dateTo != null))) {
             throw new InvalidPochiDailyStatusException("Pochi daily status filters contain invalid values.");
         }
-        Specification<PochiDailyStatus> specification = (root, query, builder) -> builder.conjunction();
+        Specification<PochiDailyStatus> specification =
+                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "pochi");
         if (pochiId != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("pochi").get("id"), pochiId));
@@ -121,7 +124,7 @@ public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
             throw duplicateStatus();
         }
         validateCompatibility(pochiId, request.getStatusDate(), request.getStatus());
-        User user = findTemporaryUser();
+        User user = authenticatedUserProvider.getCurrentUser();
         mapper.updateEntity(request, dailyStatus);
         dailyStatus.setComment(comment);
         dailyStatus.setUpdatedBy(user);
@@ -143,11 +146,6 @@ public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
     private PochiDailyStatus findDailyStatus(Integer id) {
         return dailyStatusRepository.findById(id)
                 .orElseThrow(() -> new PochiDailyStatusNotFoundException(id));
-    }
-
-    private User findTemporaryUser() {
-        return userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
     }
 
     private void refreshDailyStatus(PochiDailyStatus dailyStatus, Integer id) {

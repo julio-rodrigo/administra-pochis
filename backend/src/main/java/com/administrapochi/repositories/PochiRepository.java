@@ -25,4 +25,6 @@ public interface PochiRepository extends JpaRepository<Pochi, Integer> {
     boolean existsByLicensePlateAndIdNot(String licensePlate, Integer id);
 
     List<Pochi> findAllByOwner_IdOrderByIdAsc(Integer ownerId);
+
+    Optional<Pochi> findByIdAndOwner_Id(Integer id, Integer ownerId);
 }

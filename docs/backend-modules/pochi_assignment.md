@@ -174,7 +174,7 @@ ALTER TABLE pochi_assignments
         FOREIGN KEY (updated_by) REFERENCES users(id);
 ```
 
-Keep `created_by` and `updated_by` nullable until authentication provides the current application user reliably. Never hardcode a user ID.
+Set `created_by` and `updated_by` from `AuthenticatedUserProvider` when creating or updating assignments. Historical columns remain nullable. Never hardcode a user ID.
 
 Do not generate a migration that recreates the table unless the project already uses a migration tool and the migration is required to represent the existing schema.
 

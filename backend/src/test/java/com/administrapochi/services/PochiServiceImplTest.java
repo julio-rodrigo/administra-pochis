@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.models.dtos.pochis.CreatePochiRequest;
 import com.administrapochi.models.dtos.pochis.PochiResponse;
 import com.administrapochi.models.dtos.pochis.UpdatePochiRequest;
@@ -13,6 +14,7 @@ import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.repositories.PochiRepository;
 import com.administrapochi.repositories.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -50,8 +53,17 @@ class PochiServiceImplTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
+
     @InjectMocks
     private PochiServiceImpl pochiService;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(17).role(UserRole.ADMIN).build());
+    }
 
     @Test
     void findAllMapsPochisAndSupportsAnEmptyList() {
@@ -85,6 +97,25 @@ class PochiServiceImplTest {
 
         assertEquals("Pochi not found with id: 1", exception.getMessage());
         verifyNoMoreInteractions(pochiMapper);
+    }
+
+    @Test
+    void ownerQueriesOnlyCurrentlyOwnedPochis() {
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(37).role(UserRole.OWNER).build());
+        Pochi owned = Pochi.builder().id(10).build();
+        PochiResponse response = PochiResponse.builder().id(10).build();
+        when(pochiRepository.findAllByOwner_IdOrderByIdAsc(37)).thenReturn(List.of(owned));
+        when(pochiMapper.toResponseList(List.of(owned))).thenReturn(List.of(response));
+        when(pochiRepository.findByIdAndOwner_Id(10, 37)).thenReturn(Optional.of(owned));
+        when(pochiMapper.toResponse(owned)).thenReturn(response);
+        when(pochiRepository.findByIdAndOwner_Id(11, 37)).thenReturn(Optional.empty());
+
+        assertEquals(List.of(response), pochiService.findAll());
+        assertSame(response, pochiService.findById(10));
+        assertThrows(PochiNotFoundException.class, () -> pochiService.findById(11));
+        verify(pochiRepository, never()).findAll();
+        verify(pochiRepository, never()).findById(any());
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.AdministrationChargeConflictException;
 import com.administrapochi.exceptions.AdministrationChargeNotFoundException;
 import com.administrapochi.exceptions.InvalidAdministrationChargeException;
@@ -21,8 +22,6 @@ import com.administrapochi.repositories.AdministrationChargeSettlementRepository
 import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiRepository;
 import com.administrapochi.repositories.SettlementRepository;
-import com.administrapochi.repositories.UserRepository;
-import com.administrapochi.exceptions.UserNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -45,15 +44,13 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class AdministrationChargeServiceImpl implements AdministrationChargeService {
 
-    private static final Integer TEMPORARY_USER_ID = 2;
-
     private final AdministrationChargeRepository chargeRepository;
     private final AdministrationChargeSettlementRepository chargeSettlementRepository;
     private final PochiRepository pochiRepository;
     private final PochiAssignmentRepository assignmentRepository;
     private final SettlementRepository settlementRepository;
     private final AdministrationFeeRuleService feeRuleService;
-    private final UserRepository userRepository;
+    private final AuthenticatedUserProvider authenticatedUserProvider;
     private final AdministrationChargeMapper chargeMapper;
     private final PochiDailyStatusPolicy dailyStatusPolicy;
     private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
@@ -105,8 +102,7 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
                     "note is required when amount differs from suggestedAmount.");
         }
 
-        User creator = userRepository.findById(TEMPORARY_USER_ID)
-                .orElseThrow(() -> new UserNotFoundException(TEMPORARY_USER_ID));
+        User creator = authenticatedUserProvider.getCurrentUser();
         AdministrationCharge charge = AdministrationCharge.builder()
                 .pochi(pochi)
                 .chargeDate(request.getChargeDate())
@@ -139,7 +135,9 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
 
     @Override
     public AdministrationChargeResponse findById(Integer id) {
-        AdministrationCharge charge = chargeRepository.findWithDetailsById(id)
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        AdministrationCharge charge = (ownerId == null ? chargeRepository.findWithDetailsById(id)
+                : chargeRepository.findByIdAndPochiOwnerId(id, ownerId))
                 .orElseThrow(() -> new AdministrationChargeNotFoundException(id));
         List<AdministrationChargeSettlement> links =
                 loadSettlementLinks(List.of(charge)).getOrDefault(charge.getId(), List.of());
@@ -164,7 +162,7 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
         }
 
         Specification<AdministrationCharge> specification =
-                (root, query, builder) -> builder.conjunction();
+                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "pochi");
         if (pochiId != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("pochi").get("id"), pochiId));

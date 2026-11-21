@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.DriverDebtConflictException;
 import com.administrapochi.exceptions.DriverNotFoundException;
 import com.administrapochi.exceptions.InvalidDriverDebtException;
@@ -12,6 +13,7 @@ import com.administrapochi.models.entities.Driver;
 import com.administrapochi.models.entities.DriverDebt;
 import com.administrapochi.models.entities.DriverDebtPayment;
 import com.administrapochi.models.entities.Settlement;
+import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.DriverDebtStatus;
 import com.administrapochi.models.mappers.DriverDebtMapper;
 import com.administrapochi.models.mappers.DriverDebtPaymentMapper;
@@ -19,6 +21,7 @@ import com.administrapochi.repositories.DriverDebtPaymentRepository;
 import com.administrapochi.repositories.DriverDebtRepository;
 import com.administrapochi.repositories.DriverRepository;
 import com.administrapochi.repositories.SettlementRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -34,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -54,9 +58,18 @@ class DriverDebtServiceImplTest {
     private DriverDebtMapper debtMapper;
     @Mock
     private DriverDebtPaymentMapper paymentMapper;
+    @Mock
+    private AuthenticatedUserProvider authenticatedUserProvider;
+    private final User actor = User.builder().id(37)
+            .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
 
     @InjectMocks
     private DriverDebtServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
+    }
 
     @Test
     void createsOptionalSettlementDebtAsPendingWithoutStoringPaidBalance() {
@@ -74,6 +87,7 @@ class DriverDebtServiceImplTest {
         DriverDebt saved = debtCaptor.getValue();
         assertThat(response.getStatus()).isEqualTo(DriverDebtStatus.PENDING);
         assertThat(saved.getDriver()).isSameAs(driver);
+        assertThat(saved.getCreatedBy()).isSameAs(actor);
         assertThat(saved.getSettlement()).isNull();
         assertThat(saved.getAmount()).isEqualByComparingTo("500.00");
         assertThat(saved.getStatus()).isEqualTo(DriverDebtStatus.PENDING);
@@ -145,6 +159,9 @@ class DriverDebtServiceImplTest {
         service.registerPayment(DEBT_ID, paymentRequest("400.00"));
 
         assertThat(debt.getStatus()).isEqualTo(DriverDebtStatus.PAID);
+        ArgumentCaptor<DriverDebtPayment> payments = ArgumentCaptor.forClass(DriverDebtPayment.class);
+        verify(paymentRepository, org.mockito.Mockito.times(2)).saveAndFlush(payments.capture());
+        assertThat(payments.getAllValues()).allSatisfy(payment -> assertThat(payment.getCreatedBy()).isSameAs(actor));
         verify(debtRepository, org.mockito.Mockito.times(2)).save(debt);
     }
 
@@ -222,6 +239,7 @@ class DriverDebtServiceImplTest {
         assertThat(debt.getStatus()).isEqualTo(DriverDebtStatus.CANCELLED);
         assertThat(debt.getCancellationReason()).isEqualTo("Entered in error");
         assertThat(debt.getCancelledAt()).isNotNull();
+        assertThat(debt.getCancelledBy()).isSameAs(actor);
     }
 
     @Test

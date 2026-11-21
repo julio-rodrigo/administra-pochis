@@ -1,5 +1,6 @@
 package com.administrapochi.services;
 
+import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.ExpenseConflictException;
 import com.administrapochi.exceptions.ExpenseTypeNotFoundException;
 import com.administrapochi.exceptions.InvalidExpenseException;
@@ -17,7 +18,6 @@ import com.administrapochi.models.mappers.ExpenseMapperImpl;
 import com.administrapochi.repositories.ExpenseRepository;
 import com.administrapochi.repositories.ExpenseTypeRepository;
 import com.administrapochi.repositories.PochiRepository;
-import com.administrapochi.repositories.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,7 +47,7 @@ class ExpenseServiceImplTest {
     private static final Integer EXPENSE_ID = 15;
     private static final Integer TYPE_ID = 3;
     private static final Integer POCHI_ID = 9;
-    private static final Integer TEMPORARY_USER_ID = 2;
+    private static final Integer ACTOR_ID = 37;
 
     @Mock
     private ExpenseRepository expenseRepository;
@@ -56,7 +56,7 @@ class ExpenseServiceImplTest {
     @Mock
     private PochiRepository pochiRepository;
     @Mock
-    private UserRepository userRepository;
+    private AuthenticatedUserProvider authenticatedUserProvider;
     private ExpenseServiceImpl service;
 
     @BeforeEach
@@ -65,18 +65,21 @@ class ExpenseServiceImplTest {
                 expenseRepository,
                 expenseTypeRepository,
                 pochiRepository,
-                userRepository,
+                authenticatedUserProvider,
                 new ExpenseMapperImpl());
+        org.mockito.Mockito.lenient().when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(ACTOR_ID)
+                        .role(com.administrapochi.models.enums.UserRole.ADMIN).build());
     }
 
     @Test
-    void createsActiveExpenseWithTemporaryPayerAndRegistrar() {
+    void createsActiveExpenseWithAuthenticatedPayerAndRegistrar() {
         ExpenseType type = expenseType(true);
         Pochi pochi = pochi();
-        User user = User.builder().id(TEMPORARY_USER_ID).name("Temporary user").build();
+        User user = User.builder().id(ACTOR_ID).name("Authenticated user").build();
         when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(type));
         when(pochiRepository.findById(POCHI_ID)).thenReturn(Optional.of(pochi));
-        when(userRepository.findById(TEMPORARY_USER_ID)).thenReturn(Optional.of(user));
+        when(authenticatedUserProvider.getCurrentUser()).thenReturn(user);
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
         service.create(createRequest(POCHI_ID));
 
@@ -115,8 +118,8 @@ class ExpenseServiceImplTest {
     @Test
     void allowsNullPochiWhenExpenseTypeDoesNotRequireOne() {
         when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(expenseType(false)));
-        when(userRepository.findById(TEMPORARY_USER_ID))
-                .thenReturn(Optional.of(User.builder().id(TEMPORARY_USER_ID).build()));
+        when(authenticatedUserProvider.getCurrentUser())
+                .thenReturn(User.builder().id(ACTOR_ID).build());
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         service.create(createRequest(null));
@@ -166,9 +169,9 @@ class ExpenseServiceImplTest {
     @Test
     void cancellationSetsEveryAuditFieldAndRejectsCancelledExpenses() {
         Expense expense = expenseForTest(ExpenseStatus.ACTIVE);
-        User user = User.builder().id(TEMPORARY_USER_ID).build();
+        User user = User.builder().id(ACTOR_ID).build();
         when(expenseRepository.findByIdForUpdate(EXPENSE_ID)).thenReturn(Optional.of(expense));
-        when(userRepository.findById(TEMPORARY_USER_ID)).thenReturn(Optional.of(user));
+        when(authenticatedUserProvider.getCurrentUser()).thenReturn(user);
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
         CancelExpenseRequest request = new CancelExpenseRequest();
         request.setCancellationReason(" Duplicate entry ");
@@ -255,8 +258,8 @@ class ExpenseServiceImplTest {
                 .pochi(pochi())
                 .amount(new BigDecimal("50.00"))
                 .expenseDate(LocalDate.now().minusDays(3))
-                .paidByUser(User.builder().id(TEMPORARY_USER_ID).build())
-                .registeredByUser(User.builder().id(TEMPORARY_USER_ID).build())
+                .paidByUser(User.builder().id(18).build())
+                .registeredByUser(User.builder().id(18).build())
                 .description("Existing")
                 .status(status)
                 .createdAt(java.time.LocalDateTime.now().minusDays(3))

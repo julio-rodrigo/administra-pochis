@@ -1,0 +1,180 @@
+package com.administrapochi.controllers;
+
+import com.administrapochi.configurations.ActiveUserFilter;
+import com.administrapochi.configurations.AuthenticatedPrincipal;
+import com.administrapochi.configurations.DatabaseUserDetailsService;
+import com.administrapochi.configurations.PersistentLoginRepository;
+import com.administrapochi.configurations.SecurityConfiguration;
+import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingResponse;
+import com.administrapochi.models.entities.User;
+import com.administrapochi.models.enums.UserRole;
+import com.administrapochi.repositories.UserRepository;
+import com.administrapochi.services.DriverDebtService;
+import com.administrapochi.services.PochiService;
+import com.administrapochi.services.WeeklyClosingService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = {PochiController.class, DriverDebtController.class, WeeklyClosingController.class},
+        properties = {"security.remember-me.key=test-key", "security.cookie.secure=false"})
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@Import({SecurityConfiguration.class, ActiveUserFilter.class, DatabaseUserDetailsService.class})
+class BusinessRoleSecurityTest {
+    @Autowired MockMvc mvc;
+    @MockitoBean UserRepository users;
+    @MockitoBean PersistentLoginRepository tokens;
+    @MockitoBean PochiService pochis;
+    @MockitoBean DriverDebtService debts;
+    @MockitoBean WeeklyClosingService closings;
+    private User admin;
+    private User owner;
+
+    @BeforeEach
+    void setUp() {
+        admin = User.builder().id(17).username("admin").role(UserRole.ADMIN).active(true).build();
+        owner = User.builder().id(37).username("owner").role(UserRole.OWNER).active(true).build();
+        lenient().when(users.findById(17)).thenReturn(Optional.of(admin));
+        lenient().when(users.findById(37)).thenReturn(Optional.of(owner));
+    }
+
+    @Test
+    void adminCanReachBusinessControllersButNotOwnerClose() throws Exception {
+        when(pochis.findAll()).thenReturn(List.of());
+        when(closings.closeByAdmin(5)).thenReturn(WeeklyClosingResponse.builder().id(5).build());
+        mvc.perform(get("/api/pochis").with(authentication(auth(admin))))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/weekly-closings/5/admin-close").with(authentication(auth(admin))).with(csrf()))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/weekly-closings/5/owner-close").with(authentication(auth(admin))).with(csrf()))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"));
+        verify(closings, never()).closeByOwner(5);
+    }
+
+    @Test
+    void ownerCanReachPochiReadsButNotPochiWrites() throws Exception {
+        when(pochis.findAll()).thenReturn(List.of());
+        mvc.perform(get("/api/pochis").with(authentication(auth(owner)))).andExpect(status().isOk());
+        mvc.perform(get("/api/pochis/5").with(authentication(auth(owner)))).andExpect(status().isOk());
+        mvc.perform(post("/api/pochis").with(authentication(auth(owner))).with(csrf()))
+                .andExpect(status().isForbidden());
+        verify(pochis).findAll();
+        verify(pochis).findById(5);
+    }
+
+    @Test
+    void ownerCloseIsTheOnlyEnabledBusinessWriteAndRequiresCsrf() throws Exception {
+        when(closings.closeByOwner(5)).thenReturn(WeeklyClosingResponse.builder().id(5).build());
+        mvc.perform(post("/api/weekly-closings/5/owner-close").with(csrf()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/weekly-closings/5/owner-close").with(authentication(auth(owner))))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/weekly-closings/5/owner-close").with(authentication(auth(owner))).with(csrf()))
+                .andExpect(status().isOk());
+        verify(closings).closeByOwner(5);
+    }
+
+    @Test
+    void ownerClosePreservesNotFoundAndConflictResponses() throws Exception {
+        when(closings.closeByOwner(5))
+                .thenThrow(new com.administrapochi.exceptions.WeeklyClosingNotFoundException(5));
+        when(closings.closeByOwner(6))
+                .thenThrow(new com.administrapochi.exceptions.WeeklyClosingConflictException("Not eligible"));
+        mvc.perform(post("/api/weekly-closings/5/owner-close").with(authentication(auth(owner))).with(csrf()))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/weekly-closings/6/owner-close").with(authentication(auth(owner))).with(csrf()))
+                .andExpect(status().isConflict());
+    }
+
+    @ParameterizedTest
+    @MethodSource("businessRoutes")
+    void ownerIsDeniedBusinessRoutesPendingOwnershipAndAnonymousGets401(HttpMethod method, String path)
+            throws Exception {
+        mvc.perform(request(method, path).with(authentication(auth(owner))).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(request(method, path).with(csrf())).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @MethodSource("adminRoutes")
+    void adminCanPassRoleChecksForEveryBusinessModule(HttpMethod method, String path) throws Exception {
+        var result = mvc.perform(request(method, path).with(authentication(auth(admin))).with(csrf())).andReturn();
+        int status = result.getResponse().getStatus();
+        assertThat(status).isNotEqualTo(401).isNotEqualTo(403).isLessThan(500);
+    }
+
+    @Test
+    void activeUsersRoleIsRefreshedBeforeAuthorization() throws Exception {
+        var oldAdmin = auth(admin);
+        admin.setRole(UserRole.OWNER);
+        mvc.perform(get("/api/users").with(authentication(oldAdmin))).andExpect(status().isForbidden());
+        verify(pochis, never()).findAll();
+    }
+
+    private static Stream<Arguments> adminRoutes() {
+        return businessRoutes().filter(arguments -> !arguments.get()[1].equals("/api/unknown"));
+    }
+
+    private static Stream<Arguments> businessRoutes() {
+        return Stream.of(
+                Arguments.of(HttpMethod.GET, "/api/users"),
+                Arguments.of(HttpMethod.GET, "/api/drivers/deleted"),
+                Arguments.of(HttpMethod.POST, "/api/pochis"),
+                Arguments.of(HttpMethod.PUT, "/api/pochis/1"),
+                Arguments.of(HttpMethod.GET, "/api/drivers/1/licenses"),
+                Arguments.of(HttpMethod.POST, "/api/drivers/1/absences"),
+                Arguments.of(HttpMethod.DELETE, "/api/drivers/1"),
+                Arguments.of(HttpMethod.POST, "/api/pochi-assignments"),
+                Arguments.of(HttpMethod.PATCH, "/api/settlement-rules/1"),
+                Arguments.of(HttpMethod.POST, "/api/settlements"),
+                Arguments.of(HttpMethod.POST, "/api/driver-debts"),
+                Arguments.of(HttpMethod.POST, "/api/driver-debts/1/payments"),
+                Arguments.of(HttpMethod.PATCH, "/api/driver-debts/1/cancel"),
+                Arguments.of(HttpMethod.POST, "/api/administration-fee-rules"),
+                Arguments.of(HttpMethod.POST, "/api/administration-charges"),
+                Arguments.of(HttpMethod.DELETE, "/api/expense-types/1"),
+                Arguments.of(HttpMethod.POST, "/api/expenses"),
+                Arguments.of(HttpMethod.PATCH, "/api/expenses/1/cancel"),
+                Arguments.of(HttpMethod.POST, "/api/pochi-daily-statuses"),
+                Arguments.of(HttpMethod.DELETE, "/api/pochi-daily-statuses/1"),
+                Arguments.of(HttpMethod.POST, "/api/weekly-closings"),
+                Arguments.of(HttpMethod.POST, "/api/weekly-closings/5/admin-close"),
+                Arguments.of(HttpMethod.POST, "/api/weekly-closings/5/reopen"),
+                Arguments.of(HttpMethod.PATCH, "/api/weekly-closings/5/comment"),
+                Arguments.of(HttpMethod.GET, "/api/unknown"));
+    }
+
+    private UsernamePasswordAuthenticationToken auth(User user) {
+        var principal = new AuthenticatedPrincipal(user);
+        return UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
+    }
+}

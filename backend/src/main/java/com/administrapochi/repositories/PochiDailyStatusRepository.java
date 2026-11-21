@@ -13,6 +13,8 @@ import java.util.Optional;
 public interface PochiDailyStatusRepository extends JpaRepository<PochiDailyStatus, Integer>,
         JpaSpecificationExecutor<PochiDailyStatus> {
 
+    Optional<PochiDailyStatus> findByIdAndPochiOwnerId(Integer id, Integer ownerId);
+
     boolean existsByPochiIdAndStatusDate(Integer pochiId, LocalDate statusDate);
 
     boolean existsByPochiIdAndStatusDateAndIdNot(Integer pochiId, LocalDate statusDate, Integer id);
