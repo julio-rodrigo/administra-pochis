@@ -129,6 +129,8 @@ class AuthenticationSecurityTest {
         mvc.perform(get("/api/auth/me").session(authenticated))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("owner"));
         mvc.perform(get("/api/expense-types").session(authenticated)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/auth/me").session(authenticated))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("owner"));
         mvc.perform(post("/api/auth/logout").session(authenticated).with(csrf()))
                 .andExpect(status().isNoContent());
         org.assertj.core.api.Assertions.assertThat(authenticated.isInvalid()).isTrue();
@@ -137,9 +139,12 @@ class AuthenticationSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"owner\",\"password\":\"correct-password\"}"))
                 .andExpect(status().isOk()).andReturn();
+        MockHttpSession deactivated = (MockHttpSession) second.getRequest().getSession(false);
         user.setActive(false);
-        mvc.perform(get("/api/auth/me").session((MockHttpSession) second.getRequest().getSession(false)))
+        mvc.perform(get("/api/expense-types").session(deactivated))
                 .andExpect(status().isUnauthorized());
+        org.assertj.core.api.Assertions.assertThat(deactivated.isInvalid()).isTrue();
+        mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
     }
 
     @Test

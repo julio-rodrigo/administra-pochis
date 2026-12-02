@@ -27,7 +27,7 @@ export function useLogin() {
       queryClient.setQueryData(authKeys.currentUser(), user)
       const state = location.state as LoginLocationState | null
       const destination = state?.from?.pathname ?? '/dashboard'
-      navigate(destination, { replace: true })
+      void navigate(destination, { replace: true })
     },
   })
 }

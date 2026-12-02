@@ -6,7 +6,7 @@ interface RequireRoleProps {
   roles: readonly UserRole[]
 }
 
-export function RequireRole({ roles }: RequireRoleProps) {
+export function RequireRole({ roles }: Readonly<RequireRoleProps>) {
   const currentUser = useCurrentUser()
 
   if (currentUser.isPending) {

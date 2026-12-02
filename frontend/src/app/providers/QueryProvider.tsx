@@ -11,7 +11,7 @@ const queryClient = new QueryClient({
   },
 })
 
-export function QueryProvider({ children }: PropsWithChildren) {
+export function QueryProvider({ children }: Readonly<PropsWithChildren>) {
   return (
     <QueryClientProvider client={queryClient}>
       {children}
