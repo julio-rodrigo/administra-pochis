@@ -26,6 +26,9 @@ import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -113,11 +116,32 @@ public class SecurityConfiguration {
     }
 
     @Bean
+    CorsConfigurationSource corsConfigurationSource(
+            @Value("${cors.allowed-origin:http://localhost:5173}") String allowedOrigin) {
+        if (allowedOrigin.isBlank() || "*".equals(allowedOrigin.trim())
+                || allowedOrigin.contains("*")) {
+            throw new IllegalStateException("CORS allowed origin must be an explicit origin and cannot contain '*'");
+        }
+
+        CorsConfiguration configuration = new CorsConfiguration();
+        configuration.setAllowedOrigins(List.of(allowedOrigin.trim()));
+        configuration.setAllowCredentials(true);
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        configuration.setAllowedHeaders(List.of("Content-Type", "Accept", "X-CSRF-TOKEN"));
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", configuration);
+        return source;
+    }
+
+    @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts,
             CsrfTokenRepository csrf, BrowserRememberMeServices rememberMe, ActiveUserFilter activeUserFilter,
             AuthenticationEntryPoint entryPoint, SessionAuthenticationStrategy sessionStrategy,
+            CorsConfigurationSource corsConfigurationSource,
             @Value("${security.cookie.secure:true}") boolean secure) throws Exception {
         http.securityContext(context -> context.securityContextRepository(contexts))
+                .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(session -> session.sessionAuthenticationStrategy(sessionStrategy))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/auth/csrf", "/api/auth/register", "/api/auth/login",
