@@ -11,13 +11,13 @@ export function RequireRole({ roles }: Readonly<RequireRoleProps>) {
 
   if (currentUser.isPending) {
     return (
-      <main
+      <div
         className="grid min-h-svh place-items-center"
         role="status"
         aria-live="polite"
       >
         Verificando permisos...
-      </main>
+      </div>
     )
   }
 
@@ -27,14 +27,14 @@ export function RequireRole({ roles }: Readonly<RequireRoleProps>) {
 
   if (!roles.includes(currentUser.data.role)) {
     return (
-      <main className="grid min-h-svh place-items-center px-4">
+      <div className="grid place-items-center py-8">
         <section className="w-full max-w-sm rounded-xl border bg-card p-6 text-center text-card-foreground">
           <h1 className="text-xl font-semibold">Acceso denegado</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Tu rol no permite acceder a esta sección.
           </p>
         </section>
-      </main>
+      </div>
     )
   }
 
