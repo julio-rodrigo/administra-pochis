@@ -52,9 +52,9 @@ function setup(user: AuthenticatedUser | null, path = '/app', logoutStatus = 200
 
 describe('Authenticated app shell', () => {
   it('shows ADMIN navigation and marks nested destinations active', async () => {
-    setup(admin, '/app/pochis/details')
-    expect(await screen.findByRole('heading', { name: 'Pochis' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Pochis' }).getAttribute('aria-current')).toBe('page')
+    setup(admin, '/app/drivers/details')
+    expect(await screen.findByRole('heading', { name: 'Conductores' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Conductores' }).getAttribute('aria-current')).toBe('page')
     expect(screen.getByRole('link', { name: 'Usuarios' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Reglas y catálogos' })).toBeTruthy()
     expect(screen.getByText('Esta sección aún no está implementada.')).toBeTruthy()
