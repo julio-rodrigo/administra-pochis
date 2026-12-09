@@ -9,6 +9,10 @@ import { ShellPlaceholder } from '../../pages/ShellPlaceholder'
 import { PochisPage } from '../../features/pochis/pages/PochisPage'
 import { PochiDetailPage } from '../../features/pochis/pages/PochiDetailPage'
 import { PochiFormPage } from '../../features/pochis/pages/PochiFormPage'
+import { DriversPage } from '../../features/drivers/pages/DriversPage'
+import { DeletedDriversPage } from '../../features/drivers/pages/DeletedDriversPage'
+import { DriverDetailPage } from '../../features/drivers/pages/DriverDetailPage'
+import { DriverFormPage } from '../../features/drivers/pages/DriverFormPage'
 
 export const routes = [
   {
@@ -35,14 +39,19 @@ export const routes = [
               { path: '/app', element: <ShellPlaceholder title="Inicio" home /> },
               { path: '/app/pochis', element: <PochisPage /> },
               { path: '/app/pochis/:id', element: <PochiDetailPage /> },
+              { path: '/app/drivers', element: <DriversPage /> },
+              { path: '/app/drivers/:id', element: <DriverDetailPage /> },
               {
                 element: <RequireRole roles={adminRoles} />,
                 children: [
                   { path: '/app/pochis/new', element: <PochiFormPage /> },
                   { path: '/app/pochis/:id/edit', element: <PochiFormPage /> },
+                  { path: '/app/drivers/new', element: <DriverFormPage /> },
+                  { path: '/app/drivers/deleted', element: <DeletedDriversPage /> },
+                  { path: '/app/drivers/:id/edit', element: <DriverFormPage /> },
                 ],
               },
-              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.roles.includes('OWNER')).map((item) => ({
+              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.roles.includes('OWNER')).map((item) => ({
                 path: `${item.path}/*`,
                 element: <ShellPlaceholder title={item.label} />,
               })),

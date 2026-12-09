@@ -37,6 +37,8 @@ function setup(user: AuthenticatedUser | null, path = '/app', logoutStatus = 200
     } else if (url === '/api/auth/logout') {
       status = logoutStatus
       if (status === 200) user = null
+    } else if (url === '/api/drivers') {
+      data = []
     } else {
       throw new Error(`Unexpected request: ${url}`)
     }
@@ -52,12 +54,12 @@ function setup(user: AuthenticatedUser | null, path = '/app', logoutStatus = 200
 
 describe('Authenticated app shell', () => {
   it('shows ADMIN navigation and marks nested destinations active', async () => {
-    setup(admin, '/app/drivers/details')
+    setup(admin, '/app/drivers')
     expect(await screen.findByRole('heading', { name: 'Conductores' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Conductores' }).getAttribute('aria-current')).toBe('page')
     expect(screen.getByRole('link', { name: 'Usuarios' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Reglas y catálogos' })).toBeTruthy()
-    expect(screen.getByText('Esta sección aún no está implementada.')).toBeTruthy()
+    expect(screen.getByLabelText('Buscar')).toBeTruthy()
     const links = screen.getAllByRole('link').map((link) => link.textContent)
     expect(links.indexOf('Reportes')).toBeLessThan(links.indexOf('Pochis'))
   })

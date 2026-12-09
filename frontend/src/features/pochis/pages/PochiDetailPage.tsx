@@ -38,7 +38,7 @@ export function PochiDetailPage() {
       <Link to="/app/pochis" className="inline-block text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
         Volver al listado
       </Link>
-      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Detalle del Pochi</h1>
+      <h1 className="p-3 shadow-lg rounded-xl border text-2xl font-semibold tracking-tight md:text-3xl">Detalle del Pochi</h1>
 
       {user.role === 'ADMIN' && ownersQuery.isError && (
         <div role="alert" className="rounded-xl border bg-card p-4 text-sm">
@@ -74,7 +74,7 @@ export function PochiDetailPage() {
                 </div>
               )}
               <div className="grid gap-4 lg:grid-cols-2">
-                <Card>
+                <Card className='shadow-lg'>
                   <CardHeader><CardTitle>Información general</CardTitle></CardHeader>
                   <CardContent>
                     <dl className="grid gap-4 sm:grid-cols-2">
@@ -86,7 +86,7 @@ export function PochiDetailPage() {
                     </dl>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card className='shadow-lg'>
                   <CardHeader><CardTitle>Información del registro</CardTitle></CardHeader>
                   <CardContent>
                     <dl className="grid gap-4">

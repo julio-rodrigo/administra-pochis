@@ -90,7 +90,7 @@ export function PochiForm({ pochi, users }: { pochi?: PochiResponse; users: Poch
   }
 
   return (
-    <Card>
+    <Card className='shadow-lg'>
       <CardContent>
         <form className="grid gap-4" onSubmit={(event) => void form.handleSubmit(onSubmit)(event)} noValidate>
           <div className="grid gap-1.5">

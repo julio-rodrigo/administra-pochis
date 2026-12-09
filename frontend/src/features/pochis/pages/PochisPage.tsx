@@ -29,16 +29,16 @@ const statusOptions: { value: StatusFilter; label: string }[] = [
 
 const economicNumberOrder = new Intl.Collator('es', { sensitivity: 'base' })
 
-function PochiStatus({ active }: { active: boolean }) {
+function PochiStatus({ active }: Readonly<{ active: boolean }>) {
   return <Badge variant={active ? 'default' : 'secondary'}>{active ? 'Activo' : 'Inactivo'}</Badge>
 }
 
-function PochiList({ pochis, user, users, ownersLoading }: {
+function PochiList({ pochis, user, users, ownersLoading }: Readonly<{
   pochis: PochiResponse[]
   user: AuthenticatedUser
   users?: PochiOwnerOption[]
   ownersLoading: boolean
-}) {
+}>) {
   const names = ownerNamesById(users)
   const items = pochis.map((pochi) => ({ pochi, owner: ownerLabel(pochi, user, names, ownersLoading) }))
   return (
@@ -47,7 +47,7 @@ function PochiList({ pochis, user, users, ownersLoading }: {
         {items.map(({ pochi, owner }) => (
           <Card key={pochi.id} className='shadow-lg'>
             <CardHeader>
-              <CardTitle className="break-words"><Link className="text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring" to={`/app/pochis/${pochi.id}`}>{pochi.economicNumber}</Link></CardTitle>
+              <CardTitle className="break-words"><Link className="text-primary text-lg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring" to={`/app/pochis/${pochi.id}`}>{pochi.economicNumber}</Link></CardTitle>
               <PochiStatus active={pochi.active} />
             </CardHeader>
             <CardContent>
@@ -66,9 +66,9 @@ function PochiList({ pochis, user, users, ownersLoading }: {
           <TableHeader>
             <TableRow>
               <TableHead>Número económico</TableHead>
+              <TableHead>Propietario</TableHead>
               <TableHead>Placa</TableHead>
               <TableHead>Sindicato</TableHead>
-              <TableHead>Propietario</TableHead>
               <TableHead>Estado</TableHead>
               {user.role === 'ADMIN' && <TableHead>Acciones</TableHead>}
             </TableRow>
@@ -76,10 +76,10 @@ function PochiList({ pochis, user, users, ownersLoading }: {
           <TableBody>
             {items.map(({ pochi, owner }) => (
               <TableRow key={pochi.id}>
-                <TableCell><Link className="text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring" to={`/app/pochis/${pochi.id}`}>{pochi.economicNumber}</Link></TableCell>
+                <TableCell className="ps-10"><Link className="text-primary text-lg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring" to={`/app/pochis/${pochi.id}`}>{pochi.economicNumber}</Link></TableCell>
+                <TableCell>{owner}</TableCell>
                 <TableCell>{pochi.licensePlate ?? 'Sin placa'}</TableCell>
                 <TableCell>{pochi.unionName}</TableCell>
-                <TableCell>{owner}</TableCell>
                 <TableCell><PochiStatus active={pochi.active} /></TableCell>
                 {user.role === 'ADMIN' && <TableCell><PochiStatusActions pochi={pochi} /></TableCell>}
               </TableRow>
@@ -109,37 +109,38 @@ export function PochisPage() {
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Pochis</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Consulta los Pochis registrados.</p>
+      <div className="shadow-lg p-3 rounded-xl">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Pochis</h1>
+            <p className="mt-2 text-sm text-muted-foreground">Consulta los Pochis registrados.</p>
+          </div>
+          {user.role === 'ADMIN' && (
+            <Button nativeButton={false} role="link" render={<Link to="/app/pochis/new" />}>Nuevo Pochi</Button>
+          )}
         </div>
-        {user.role === 'ADMIN' && (
-          <Button nativeButton={false} role="link" render={<Link to="/app/pochis/new" />}>Nuevo Pochi</Button>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-        <div className="grid gap-2 sm:max-w-sm sm:flex-1">
-          <label htmlFor="pochi-search" className="text-sm font-medium">Buscar</label>
-          <Input id="pochi-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Número económico o placa" />
-        </div>
-        <div className="grid gap-2">
-          <label htmlFor="pochi-status" className="text-sm font-medium">Estado</label>
-          <Select
-            items={statusOptions}
-            value={status}
-            onValueChange={(value) => {
-              if (value === 'all' || value === 'active' || value === 'inactive') setStatus(value)
-            }}
-          >
-            <SelectTrigger id="pochi-status" className="h-9 w-full sm:w-40"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {statusOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+          <div className="grid gap-2 sm:max-w-sm sm:flex-1">
+            <label htmlFor="pochi-search" className="text-sm font-medium">Buscar</label>
+            <Input id="pochi-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Número económico o placa" />
+          </div>
+          <div className="grid gap-2">
+            <label htmlFor="pochi-status" className="text-sm font-medium">Estado</label>
+            <Select
+              items={statusOptions}
+              value={status}
+              onValueChange={(value) => {
+                if (value === 'all' || value === 'active' || value === 'inactive') setStatus(value)
+              }}
+            >
+              <SelectTrigger id="pochi-status" className="h-9 w-full sm:w-40"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {statusOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 

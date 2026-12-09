@@ -27,7 +27,7 @@ export function PochiFormPage() {
       <Link to={editing && validId ? `/app/pochis/${id}` : '/app/pochis'} className="inline-block text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
         {editing && validId ? 'Volver al detalle' : 'Volver al listado'}
       </Link>
-      <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{editing ? 'Editar Pochi' : 'Nuevo Pochi'}</h1>
+      <h1 className="p-3 shadow-lg rounded-lg border text-2xl font-semibold tracking-tight md:text-3xl">{editing ? 'Editar Pochi' : 'Nuevo Pochi'}</h1>
       {notFound ? (
         <div role="status" className="rounded-xl border bg-card p-4 text-sm">
           <p>Pochi no encontrado.</p>
