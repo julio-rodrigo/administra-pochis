@@ -46,11 +46,11 @@ import java.util.List;
 public class PochiAssignmentServiceImpl implements PochiAssignmentService {
 
     private static final String POCHI_CONFLICT =
-            "The Pochi already has a Driver assigned for the selected date and shift.";
+            "El Pochi ya esta asignado en esa hora y fecha.";
     private static final String DRIVER_CONFLICT =
-            "The Driver is already assigned to another Pochi for the selected date and shift.";
+            "El conductor ya esta asignado a otro Pochi a esta fecha y hora.";
     private static final String FULL_DAY_CONFLICT =
-            "A full-day assignment cannot be created because one or both shifts are unavailable.";
+            "No se puede asignar el dia completo, ya que uno o los 2 turnos ya estan asignados .";
 
     private final PochiAssignmentRepository assignmentRepository;
     private final AdministrationChargeRepository administrationChargeRepository;

@@ -109,7 +109,7 @@ export function PochisPage() {
 
   return (
     <section className="space-y-6">
-      <div className="shadow-lg p-3 rounded-xl">
+      <div className="shadow-lg p-3 border rounded-xl">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Pochis</h1>

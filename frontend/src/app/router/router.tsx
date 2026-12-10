@@ -13,6 +13,9 @@ import { DriversPage } from '../../features/drivers/pages/DriversPage'
 import { DeletedDriversPage } from '../../features/drivers/pages/DeletedDriversPage'
 import { DriverDetailPage } from '../../features/drivers/pages/DriverDetailPage'
 import { DriverFormPage } from '../../features/drivers/pages/DriverFormPage'
+import { AssignmentsPage } from '../../features/assignments/pages/AssignmentsPage'
+import { AssignmentDetailPage } from '../../features/assignments/pages/AssignmentDetailPage'
+import { AssignmentFormPage } from '../../features/assignments/pages/AssignmentFormPage'
 
 export const routes = [
   {
@@ -41,6 +44,8 @@ export const routes = [
               { path: '/app/pochis/:id', element: <PochiDetailPage /> },
               { path: '/app/drivers', element: <DriversPage /> },
               { path: '/app/drivers/:id', element: <DriverDetailPage /> },
+              { path: '/app/assignments', element: <AssignmentsPage /> },
+              { path: '/app/assignments/:id', element: <AssignmentDetailPage /> },
               {
                 element: <RequireRole roles={adminRoles} />,
                 children: [
@@ -49,9 +54,11 @@ export const routes = [
                   { path: '/app/drivers/new', element: <DriverFormPage /> },
                   { path: '/app/drivers/deleted', element: <DeletedDriversPage /> },
                   { path: '/app/drivers/:id/edit', element: <DriverFormPage /> },
+                  { path: '/app/assignments/new', element: <AssignmentFormPage /> },
+                  { path: '/app/assignments/:id/edit', element: <AssignmentFormPage /> },
                 ],
               },
-              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.roles.includes('OWNER')).map((item) => ({
+              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.roles.includes('OWNER')).map((item) => ({
                 path: `${item.path}/*`,
                 element: <ShellPlaceholder title={item.label} />,
               })),
