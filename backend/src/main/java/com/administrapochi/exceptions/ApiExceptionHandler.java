@@ -3,8 +3,11 @@ package com.administrapochi.exceptions;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -197,6 +200,15 @@ public class ApiExceptionHandler {
                         (first, ignored) -> first));
         problem.setProperty("errors", errors);
         return problem;
+    }
+
+    @ExceptionHandler({
+            HandlerMethodValidationException.class,
+            MethodArgumentTypeMismatchException.class,
+            MissingServletRequestParameterException.class
+    })
+    public ProblemDetail handleInvalidRequestParameters(Exception exception) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid request parameters.");
     }
 
     private ProblemDetail problem(HttpStatus status, String detail) {

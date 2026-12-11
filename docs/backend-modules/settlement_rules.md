@@ -620,6 +620,59 @@ Do not invent soft-delete behavior unless the existing project has an establishe
 
 ---
 
+## 18.1 Read-only applicable-rule resolution
+
+The implemented API exposes the existing rule resolver for settlement previews:
+
+    GET /api/settlement-rules/resolve
+
+The endpoint accepts these query parameters:
+
+| Parameter | Required | Validation |
+|---|---|---|
+| `pochiId` | No | Integer Pochi ID. When provided, the Pochi must exist. |
+| `shiftCount` | Yes | Integer from 1 through 2. |
+| `date` | Yes | ISO date in `yyyy-MM-dd` format. |
+
+Omitting `pochiId` passes `null` to the resolver and searches for a general rule. When a Pochi ID is supplied, the resolver first checks that the Pochi exists, then searches for an applicable Pochi-specific rule before falling back to a general rule. Applicable date ranges include both `validFrom` and `validTo`; a `null` `validTo` is open-ended.
+
+Example request:
+
+    GET /api/settlement-rules/resolve?pochiId=5&shiftCount=2&date=2026-12-10
+
+The response uses the existing `SettlementRuleResponse` DTO; no resolution-specific DTO is introduced. If no Pochi-specific rule applies to the example request, the resolver may return the general-rule fallback, for example:
+
+    {
+      "id": 7,
+      "pochiId": null,
+      "pochiEconomicNumber": null,
+      "shiftCount": 2,
+      "amount": 400.00,
+      "validFrom": "2026-12-01",
+      "validTo": null,
+      "createdAt": "2026-11-30T12:00:00",
+      "updatedAt": "2026-11-30T12:00:00"
+    }
+
+The IDs, amount, dates, and timestamps above are illustrative. The response fields reflect the existing DTO.
+
+Access is restricted to `ADMIN`, consistent with the existing `/api/settlement-rules/**` security rule. `OWNER` is not granted access.
+
+If a supplied Pochi does not exist, or no specific or general rule applies, the API returns `404 Not Found` using the existing `ProblemDetail` error format. Missing parameters, an invalid `shiftCount`, an invalid Pochi ID value, or a malformed date return `400 Bad Request` in that format. For example, when no rule applies to Pochi 5:
+
+    {
+      "type": "about:blank",
+      "title": "Not Found",
+      "status": 404,
+      "detail": "No applicable Settlement Rule found for Pochi with id: 5, shift count: 2, date: 2026-12-10."
+    }
+
+The operation is read-only and delegates to `SettlementRuleService.resolveApplicableRule()`, then maps the resolved entity through `SettlementRuleMapper.toResponse()`.
+
+Settlements Management can use this endpoint to display an expected-amount preview. It is not a reservation or guarantee: when a Settlement is created, `SettlementServiceImpl` resolves the rule again from the selected assignments' Pochi, assignment count, and work date. If the applicable rule changes between preview and creation, the amount stored by the creation operation may differ from the preview.
+
+---
+
 # 19. Filtering
 
 The list endpoint should support useful optional filters consistent with the existing project style.

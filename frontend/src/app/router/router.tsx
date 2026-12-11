@@ -16,6 +16,9 @@ import { DriverFormPage } from '../../features/drivers/pages/DriverFormPage'
 import { AssignmentsPage } from '../../features/assignments/pages/AssignmentsPage'
 import { AssignmentDetailPage } from '../../features/assignments/pages/AssignmentDetailPage'
 import { AssignmentFormPage } from '../../features/assignments/pages/AssignmentFormPage'
+import { SettlementsPage } from '../../features/settlements/pages/SettlementsPage'
+import { SettlementDetailPage } from '../../features/settlements/pages/SettlementDetailPage'
+import { SettlementFormPage } from '../../features/settlements/pages/SettlementFormPage'
 
 export const routes = [
   {
@@ -46,6 +49,8 @@ export const routes = [
               { path: '/app/drivers/:id', element: <DriverDetailPage /> },
               { path: '/app/assignments', element: <AssignmentsPage /> },
               { path: '/app/assignments/:id', element: <AssignmentDetailPage /> },
+              { path: '/app/settlements', element: <SettlementsPage /> },
+              { path: '/app/settlements/:id', element: <SettlementDetailPage /> },
               {
                 element: <RequireRole roles={adminRoles} />,
                 children: [
@@ -56,6 +61,8 @@ export const routes = [
                   { path: '/app/drivers/:id/edit', element: <DriverFormPage /> },
                   { path: '/app/assignments/new', element: <AssignmentFormPage /> },
                   { path: '/app/assignments/:id/edit', element: <AssignmentFormPage /> },
+                  { path: '/app/settlements/new', element: <SettlementFormPage /> },
+                  { path: '/app/settlements/:id/edit', element: <SettlementFormPage /> },
                 ],
               },
               ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.roles.includes('OWNER')).map((item) => ({

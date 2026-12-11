@@ -590,6 +590,10 @@ acceptedAmount = 400.00
 
 or another amount with a mandatory adjustment reason.
 
+For an expected-amount preview, the frontend can call the ADMIN-only
+`GET /api/settlement-rules/resolve` operation documented in [settlement_rules.md](./settlement_rules.md).
+This preview does not reserve the rule: Settlement creation resolves it again from the selected assignments.
+
 
 ---
 

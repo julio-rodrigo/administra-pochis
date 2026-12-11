@@ -5,12 +5,16 @@ import com.administrapochi.configurations.AuthenticatedPrincipal;
 import com.administrapochi.configurations.DatabaseUserDetailsService;
 import com.administrapochi.configurations.PersistentLoginRepository;
 import com.administrapochi.configurations.SecurityConfiguration;
+import com.administrapochi.models.dtos.settlementrules.SettlementRuleResponse;
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingResponse;
+import com.administrapochi.models.entities.SettlementRule;
 import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.UserRole;
+import com.administrapochi.models.mappers.SettlementRuleMapper;
 import com.administrapochi.repositories.UserRepository;
 import com.administrapochi.services.DriverDebtService;
 import com.administrapochi.services.PochiService;
+import com.administrapochi.services.SettlementRuleService;
 import com.administrapochi.services.WeeklyClosingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +31,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -34,6 +40,7 @@ import java.util.stream.Stream;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -42,9 +49,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = {PochiController.class, DriverDebtController.class, WeeklyClosingController.class},
+@WebMvcTest(controllers = {
+        PochiController.class, DriverDebtController.class, WeeklyClosingController.class,
+        SettlementRuleController.class
+},
         properties = {"security.remember-me.key=test-key", "security.cookie.secure=false"})
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Import({SecurityConfiguration.class, ActiveUserFilter.class, DatabaseUserDetailsService.class})
@@ -54,6 +65,8 @@ class BusinessRoleSecurityTest {
     @MockitoBean PersistentLoginRepository tokens;
     @MockitoBean PochiService pochis;
     @MockitoBean DriverDebtService debts;
+    @MockitoBean SettlementRuleService settlementRules;
+    @MockitoBean SettlementRuleMapper settlementRuleMapper;
     @MockitoBean WeeklyClosingService closings;
     private User admin;
     private User owner;
@@ -113,6 +126,46 @@ class BusinessRoleSecurityTest {
                 .andExpect(status().isNotFound());
         mvc.perform(post("/api/weekly-closings/6/owner-close").with(authentication(auth(owner))).with(csrf()))
                 .andExpect(status().isConflict());
+    }
+
+    @Test
+    void adminCanResolveSettlementRule() throws Exception {
+        LocalDate date = LocalDate.of(2026, 12, 10);
+        SettlementRule rule = SettlementRule.builder()
+                .id(5)
+                .shiftCount((short) 2)
+                .amount(new BigDecimal("400.00"))
+                .validFrom(date)
+                .build();
+        when(settlementRules.resolveApplicableRule(5, 2, date)).thenReturn(rule);
+        when(settlementRuleMapper.toResponse(rule)).thenReturn(SettlementRuleResponse.builder()
+                .id(5)
+                .shiftCount(2)
+                .amount(new BigDecimal("400.00"))
+                .validFrom(date)
+                .build());
+
+        mvc.perform(get("/api/settlement-rules/resolve")
+                        .param("pochiId", "5")
+                        .param("shiftCount", "2")
+                        .param("date", "2026-12-10")
+                        .with(authentication(auth(admin))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(400.00));
+
+        verify(settlementRules).resolveApplicableRule(5, 2, date);
+    }
+
+    @Test
+    void ownerCannotResolveSettlementRule() throws Exception {
+        mvc.perform(get("/api/settlement-rules/resolve")
+                        .param("pochiId", "5")
+                        .param("shiftCount", "2")
+                        .param("date", "2026-12-10")
+                        .with(authentication(auth(owner))))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(settlementRules, settlementRuleMapper);
     }
 
     @ParameterizedTest
