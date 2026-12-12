@@ -14,7 +14,6 @@ import { Skeleton } from '../../../components/ui/skeleton'
 import { apiErrorMessage } from '../../../services/apiError'
 import { authKeys } from '../../auth/utils/queryKeys'
 import { assignmentShiftLabel } from '../../assignments/utils/assignmentLabels'
-import type { DriverResponse } from '../../drivers/types/driver.types'
 import type { PochiResponse } from '../../pochis/types/pochi.types'
 import { useSettlementAvailability } from '../hooks/useSettlementAvailability'
 import { useCreateSettlement, useUpdateSettlement } from '../hooks/useSettlementMutations'
@@ -22,15 +21,15 @@ import { useSettlementRulePreview } from '../hooks/useSettlementRulePreview'
 import { acceptedAmountSchema, createSettlementFormSchema, settlementDateSchema } from '../schemas/settlement.schema'
 import type {
   SettlementAvailabilityParams,
+  SettlementAvailability,
   SettlementResponse,
 } from '../types/settlement.types'
 import { amountInputValue, amountToMinorUnits, formatAmount, formatMinorUnits } from '../utils/settlementMoney'
 import type { SettlementFormInput, SettlementFormOutput } from '../schemas/settlement.schema'
 
-export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readonly<{
+export function SettlementForm({ settlement, pochis = [] }: Readonly<{
   settlement?: SettlementResponse
   pochis?: PochiResponse[]
-  drivers?: DriverResponse[]
 }>) {
   const creating = settlement === undefined
   const navigate = useNavigate()
@@ -42,23 +41,36 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
   const lastAppliedPreview = useRef('')
   const [workDate, setWorkDate] = useState('')
   const [pochiId, setPochiId] = useState('')
-  const [driverId, setDriverId] = useState('')
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [driverChoice, setDriverChoice] = useState<{ id: string; availability: SettlementAvailability | undefined } | null>(null)
+  const [selection, setSelection] = useState<{ availability: SettlementAvailability | undefined; context: string; ids: number[] }>({
+    availability: undefined, context: '', ids: [],
+  })
   const [adjustAcceptedAmount, setAdjustAcceptedAmount] = useState(false)
   const [confirmationOpen, setConfirmationOpen] = useState(false)
   const [pendingValues, setPendingValues] = useState<SettlementFormOutput | null>(null)
   const validDate = settlementDateSchema.safeParse(workDate).success
   const validPochiId = /^[1-9]\d*$/.test(pochiId) && Number.isSafeInteger(Number(pochiId))
-  const validDriverId = /^[1-9]\d*$/.test(driverId) && Number.isSafeInteger(Number(driverId))
-  const availabilityParams: SettlementAvailabilityParams | null = creating && validDate && validPochiId && validDriverId
-    ? { workDate, pochiId: Number(pochiId), driverId: Number(driverId) }
+  const availabilityParams: SettlementAvailabilityParams | null = creating && validDate && validPochiId
+    ? { workDate, pochiId: Number(pochiId) }
     : null
   const availabilityQuery = useSettlementAvailability(availabilityParams)
   const availability = availabilityQuery.data
+  const driverId = driverChoice?.availability === availability ? driverChoice?.id ?? '' : ''
   const settledIds = useMemo(() => new Set(availability?.settledAssignmentIds ?? []), [availability?.settledAssignmentIds])
-  const compatibleAssignments = (availability?.assignments ?? []).filter(
+  const allCompatibleAssignments = (availability?.assignments ?? []).filter(
     (assignment) => assignment.shift === 'MORNING' || assignment.shift === 'AFTERNOON',
   )
+  const allAvailableAssignments = allCompatibleAssignments.filter((assignment) => !settledIds.has(assignment.id))
+  const driverOptions = [...new Map(allAvailableAssignments.map((assignment) => [
+    assignment.driverId, { value: String(assignment.driverId), label: assignment.driverName },
+  ])).values()]
+  const effectiveDriverId = driverOptions.some((driver) => driver.value === driverId)
+    ? driverId : driverOptions.length === 1 ? driverOptions[0].value : ''
+  const selectionContext = `${workDate}|${pochiId}|${effectiveDriverId}`
+  // A changed availability result invalidates the previously selected shifts.
+  const selectedIds = selection.availability === availability && selection.context === selectionContext ? selection.ids : []
+  const validDriverId = /^[1-9]\d*$/.test(effectiveDriverId) && Number.isSafeInteger(Number(effectiveDriverId))
+  const compatibleAssignments = allCompatibleAssignments.filter((assignment) => String(assignment.driverId) === effectiveDriverId)
   const availableAssignments = compatibleAssignments.filter((assignment) => !settledIds.has(assignment.id))
   const selectedAssignments = availableAssignments.filter((assignment) => selectedIds.includes(assignment.id))
   const selectionIsCurrent = selectedIds.length >= 1 && selectedIds.length <= 2
@@ -87,7 +99,7 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
   const hasUnsavedChanges = isDirty || selectedIds.length > 0 || Boolean(workDate || pochiId || driverId)
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !allowNavigation.current && hasUnsavedChanges
     && nextLocation.pathname !== '/login' && currentLocation.pathname !== nextLocation.pathname)
-  const selectedToken = `${workDate}|${pochiId}|${driverId}|${[...selectedIds].sort((a, b) => a - b).join(',')}`
+  const selectedToken = `${workDate}|${pochiId}|${effectiveDriverId}|${[...selectedIds].sort((a, b) => a - b).join(',')}`
   const acceptedAmountValue = useWatch({ control: form.control, name: 'acceptedAmount' })
   const parsedAcceptedAmount = acceptedAmountSchema.safeParse(acceptedAmountValue)
   const acceptedAmount = parsedAcceptedAmount.success ? parsedAcceptedAmount.data : undefined
@@ -112,7 +124,7 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
   }, [driverId, isDirty, pochiId, selectedIds.length, workDate])
 
   function clearSelection() {
-    setSelectedIds([])
+    setSelection({ availability: undefined, context: '', ids: [] })
     setAdjustAcceptedAmount(false)
     lastAppliedPreview.current = ''
     form.setValue('acceptedAmount', '')
@@ -126,11 +138,12 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
   }
 
   function toggleAssignment(id: number, checked: boolean) {
-    setSelectedIds((current) => {
+    setSelection((selection) => {
+      const current = selection.availability === availability && selection.context === selectionContext ? selection.ids : []
       const next = checked
         ? current.length < 2 && !current.includes(id) ? [...current, id] : current
         : current.filter((value) => value !== id)
-      return next
+      return { availability, context: selectionContext, ids: next }
     })
     setAdjustAcceptedAmount(false)
     lastAppliedPreview.current = ''
@@ -201,7 +214,6 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
   const canSubmit = pending || (creating && (!selectionIsCurrent || expectedAmount === undefined
     || previewQuery.isFetching || previewQuery.isError || availabilityQuery.isFetching || availabilityQuery.isError))
   const pochiOptions = pochis.map((pochi) => ({ value: String(pochi.id), label: pochi.economicNumber }))
-  const driverOptions = drivers.map((driver) => ({ value: String(driver.id), label: driver.fullName }))
   const linkedSettlement = (assignmentId: number) => availability?.settlements.find(
     (item) => item.pochiAssignments.some((assignment) => assignment.id === assignmentId),
   )
@@ -216,28 +228,27 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
         {creating && <>
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-1.5"><label htmlFor="settlement-work-date" className="text-sm font-medium">Fecha de trabajo *</label>
-              <Input id="settlement-work-date" type="date" value={workDate} aria-required="true" aria-invalid={!validDate && Boolean(workDate)} onChange={(event) => updateCriteria(() => setWorkDate(event.target.value))} />
+              <Input id="settlement-work-date" type="date" value={workDate} aria-required="true" aria-invalid={!validDate && Boolean(workDate)} onChange={(event) => updateCriteria(() => { setWorkDate(event.target.value); setDriverChoice(null) })} />
             </div>
             <div className="grid gap-1.5"><label htmlFor="settlement-pochi" className="text-sm font-medium">Pochi *</label>
-              <Select items={pochiOptions} value={pochiId || null} onValueChange={(value) => updateCriteria(() => setPochiId(value ?? ''))}>
+              <Select items={pochiOptions} value={pochiId || null} onValueChange={(value) => updateCriteria(() => { setPochiId(value ?? ''); setDriverChoice(null) })}>
                 <SelectTrigger id="settlement-pochi" className="w-full" aria-required="true" disabled={!pochiOptions.length}><SelectValue placeholder="Selecciona un Pochi" /></SelectTrigger>
                 <SelectContent>{pochiOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid gap-1.5"><label htmlFor="settlement-driver" className="text-sm font-medium">Conductor *</label>
-              <Select items={driverOptions} value={driverId || null} onValueChange={(value) => updateCriteria(() => setDriverId(value ?? ''))}>
-                <SelectTrigger id="settlement-driver" className="w-full" aria-required="true" disabled={!driverOptions.length}><SelectValue placeholder="Selecciona un conductor" /></SelectTrigger>
+              <Select items={driverOptions} value={effectiveDriverId || null} onValueChange={(value) => updateCriteria(() => setDriverChoice(value ? { id: value, availability } : null))}>
+                <SelectTrigger id="settlement-driver" className="w-full" aria-required="true" disabled={!driverOptions.length || availabilityQuery.isFetching || availabilityQuery.isError}><SelectValue placeholder="Selecciona un conductor" /></SelectTrigger>
                 <SelectContent>{driverOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
           </div>
           {!pochis.length && <p role="status" className="text-sm text-muted-foreground">No hay Pochis disponibles para seleccionar.</p>}
-          {!drivers.length && <p role="status" className="text-sm text-muted-foreground">No hay conductores disponibles para seleccionar.</p>}
           {!validDate && workDate && <p role="alert" className="text-sm text-destructive">Ingresa una fecha válida.</p>}
 
           <section aria-labelledby="settlement-assignment-heading" className="space-y-3">
             <div><h2 id="settlement-assignment-heading" className="text-lg font-semibold">Asignaciones de la liquidación</h2><p className="text-sm text-muted-foreground">Selecciona uno o dos turnos de la misma fecha, Pochi y conductor.</p></div>
-            {!availabilityParams && <p role="status" className="rounded-lg border bg-muted/30 p-3 text-sm">Selecciona fecha, Pochi y conductor para consultar las asignaciones.</p>}
+            {!availabilityParams && <p role="status" className="rounded-lg border bg-muted/30 p-3 text-sm">Selecciona fecha y Pochi para consultar las asignaciones.</p>}
             {availabilityQuery.isPending && availabilityParams && <div role="status" aria-label="Consultando disponibilidad"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>}
             {availabilityQuery.isError && <div role="alert" className="rounded-lg border p-3 text-sm">
               <p>{apiErrorMessage(availabilityQuery.error) ?? 'La sesión ya no está disponible.'}</p>
@@ -252,15 +263,15 @@ export function SettlementForm({ settlement, pochis = [], drivers = [] }: Readon
                   <Button type="button" variant="outline" onClick={() => document.getElementById('settlement-work-date')?.focus()}>Cambiar criterios</Button>
                 </div>
               </div>}
-              {availability.assignments.length > 0 && compatibleAssignments.length === 0 && <div role="status" className="rounded-lg border bg-muted/30 p-4 text-sm">
+              {availability.assignments.length > 0 && allCompatibleAssignments.length === 0 && <div role="status" className="rounded-lg border bg-muted/30 p-4 text-sm">
                 <p>Las asignaciones encontradas no contienen turnos compatibles para una liquidación.</p>
                 <Button type="button" variant="outline" className="mt-3" onClick={() => document.getElementById('settlement-work-date')?.focus()}>Cambiar criterios</Button>
               </div>}
-              {compatibleAssignments.length > 0 && availableAssignments.length === 0 && <div role="status" className="rounded-lg border bg-muted/30 p-4 text-sm">
+              {allCompatibleAssignments.length > 0 && allAvailableAssignments.length === 0 && <div role="status" className="rounded-lg border bg-muted/30 p-4 text-sm">
                 <p>Todas las asignaciones compatibles de esta combinación ya están liquidadas.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button type="button" variant="outline" onClick={() => document.getElementById('settlement-work-date')?.focus()}>Cambiar criterios</Button>
-                  <Button nativeButton={false} role="link" variant="outline" render={<Link to={`/app/settlements?workDate=${workDate}&pochiId=${pochiId}&driverId=${driverId}`} onClick={() => { allowNavigation.current = true }} />}>Ver liquidaciones</Button>
+                  <Button nativeButton={false} role="link" variant="outline" render={<Link to={`/app/settlements?workDate=${workDate}&pochiId=${pochiId}`} onClick={() => { allowNavigation.current = true }} />}>Ver liquidaciones</Button>
                 </div>
               </div>}
               {compatibleAssignments.length > 0 && <div className="grid gap-3 sm:grid-cols-2">

@@ -77,7 +77,6 @@ async function getAllAssignmentPages(params: SettlementAvailabilityParams) {
     const page = await getAssignments({
       assignmentDate: params.workDate,
       pochiId: params.pochiId,
-      driverId: params.driverId,
       page: pageNumber,
       size: availabilityPageSize,
     })
@@ -95,7 +94,6 @@ export async function getSettlementAvailability(
     getAllSettlementPages({
       workDate: params.workDate,
       pochiId: params.pochiId,
-      driverId: params.driverId,
     }),
   ])
   const settledAssignmentIds = [...new Set(

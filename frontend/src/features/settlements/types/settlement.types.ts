@@ -73,5 +73,4 @@ export interface SettlementAvailability {
 export interface SettlementAvailabilityParams {
   workDate: string
   pochiId: number
-  driverId: number
 }

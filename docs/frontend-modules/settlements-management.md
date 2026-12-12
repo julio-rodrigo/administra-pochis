@@ -25,8 +25,8 @@ Implementar la administración de liquidaciones sobre la arquitectura y los patr
 - `DELETE /api/settlements/{id}`: sujeto a restricciones backend.
 
 ### Selección de asignaciones
-- `GET /api/pochi-assignments`: combinar `assignmentDate`, `pochiId`, `driverId` según contrato vigente.
-- Consultar además `GET /api/settlements` con `workDate`, `pochiId`, `driverId`; extraer IDs de `pochiAssignments` de **todas las páginas necesarias** y excluir/deshabilitar las ya liquidadas. No inferir pendientes desde una sola página truncada. Para esa combinación existen como máximo dos turnos; aun así, gestionar correctamente carga, paginación y errores.
+- `GET /api/pochi-assignments`: consultar por `assignmentDate` y `pochiId`, sin requerir `driverId`.
+- Consultar además `GET /api/settlements` con `workDate` y `pochiId`; extraer IDs de `pochiAssignments` de **todas las páginas necesarias** y excluir/deshabilitar las ya liquidadas. No inferir pendientes desde una sola página truncada. Gestionar correctamente carga, paginación y errores.
 - La comparación en UI es orientativa; el backend revalida disponibilidad y concurrencia al guardar. Tras un 409 refrescar ambas consultas y explicar el conflicto.
 
 ### Resolución del importe esperado
@@ -49,13 +49,13 @@ Usar la ruta existente `/app/settlements` y, si son coherentes con el router act
 - Estado vacío informativo; loading/error/reintento; acciones según rol.
 
 ### 5.2 Crear
-1. Seleccionar fecha, Pochi y conductor, conservando controles editables.
-2. Cargar asignaciones y liquidaciones de esa combinación; mostrar tarjetas de turnos (MORNING/AFTERNOON) con estado disponible/liquidado; permitir seleccionar 1 o 2 turnos compatibles.
+1. Seleccionar fecha y Pochi, conservando controles editables. Cargar todas las páginas de asignaciones y liquidaciones de esa combinación.
+2. Ofrecer conductores únicos a partir de las asignaciones con turnos MORNING/AFTERNOON disponibles, sin excluirlos por su estado actual; seleccionar automáticamente si solo hay uno. Mostrar los turnos del conductor elegido con estado disponible/liquidado y permitir seleccionar 1 o 2 compatibles.
 3. Resolver automáticamente regla con `pochiId`, `shiftCount` y fecha. Mostrar importe esperado destacado.
 4. **Inicializar `acceptedAmount` al importe esperado**. Por defecto no solicitar captura manual.
 5. Opción explícita **Modificar importe aceptado**. Al activarla, habilitar campo con valor inicial esperado. Si el valor difiere, exigir `adjustmentReason`; `notes` opcional.
 6. Si se desactiva ajuste, restablecer importe aceptado al esperado y limpiar el motivo de ajuste pendiente.
-7. Al cambiar fecha, Pochi, conductor o turnos: invalidar selección/previsualización dependiente, limpiar ajuste anterior, consultar de nuevo y restablecer importes solo tras una respuesta válida. No guardar durante carga/error.
+7. Al cambiar fecha o Pochi, limpiar conductor, turnos y previsualización y consultar de nuevo. Al cambiar conductor o turnos, limpiar la selección/previsualización dependiente y el ajuste anterior; restablecer importes solo tras una respuesta válida. No guardar durante carga/error.
 8. Resumen financiero esperado/aceptado/diferencia y diálogo de confirmación antes de POST.
 9. Tras guardar, usar **valores definitivos de SettlementResponse**; si difieren de la previsualización, informar claramente. Navegar al detalle y refrescar consultas pertinentes.
 

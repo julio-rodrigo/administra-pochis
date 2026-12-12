@@ -19,6 +19,10 @@ import { AssignmentFormPage } from '../../features/assignments/pages/AssignmentF
 import { SettlementsPage } from '../../features/settlements/pages/SettlementsPage'
 import { SettlementDetailPage } from '../../features/settlements/pages/SettlementDetailPage'
 import { SettlementFormPage } from '../../features/settlements/pages/SettlementFormPage'
+import { RulesCatalogPage } from '../../features/settlement-rules/pages/RulesCatalogPage'
+import { SettlementRulesPage } from '../../features/settlement-rules/pages/SettlementRulesPage'
+import { SettlementRuleDetailPage } from '../../features/settlement-rules/pages/SettlementRuleDetailPage'
+import { SettlementRuleFormPage } from '../../features/settlement-rules/pages/SettlementRuleFormPage'
 
 export const routes = [
   {
@@ -63,6 +67,11 @@ export const routes = [
                   { path: '/app/assignments/:id/edit', element: <AssignmentFormPage /> },
                   { path: '/app/settlements/new', element: <SettlementFormPage /> },
                   { path: '/app/settlements/:id/edit', element: <SettlementFormPage /> },
+                  { path: '/app/rules', element: <RulesCatalogPage /> },
+                  { path: '/app/rules/settlement-rules', element: <SettlementRulesPage /> },
+                  { path: '/app/rules/settlement-rules/new', element: <SettlementRuleFormPage /> },
+                  { path: '/app/rules/settlement-rules/:id', element: <SettlementRuleDetailPage /> },
+                  { path: '/app/rules/settlement-rules/:id/edit', element: <SettlementRuleFormPage /> },
                 ],
               },
               ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.roles.includes('OWNER')).map((item) => ({

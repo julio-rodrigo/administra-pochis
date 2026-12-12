@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { AxiosHeaders, type AxiosAdapter } from 'axios'
+import { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios'
 import { afterEach, describe, expect, it } from 'vitest'
 import { api } from '../../../services/api'
 import { clearCsrfToken } from '../../auth/api/csrf'
@@ -67,16 +67,36 @@ describe('settlement data contracts', () => {
       return { data, status: 200, statusText: '', headers: new AxiosHeaders(), config }
     }) satisfies AxiosAdapter
 
-    const result = await getSettlementAvailability({ workDate: '2026-12-10', pochiId: 5, driverId: 7 })
+    const result = await getSettlementAvailability({ workDate: '2026-12-10', pochiId: 5 })
 
     expect(result.assignments.map((item) => item.id)).toEqual([11, 12])
     expect(result.settledAssignmentIds).toEqual([11, 12])
     expect(calls.filter((call) => call.url === '/api/pochi-assignments')).toHaveLength(2)
     expect(calls.filter((call) => call.url === '/api/settlements')).toHaveLength(2)
     expect(calls).toContainEqual({
-      url: '/api/settlements',
-      params: { workDate: '2026-12-10', pochiId: 5, driverId: 7, page: 1, size: 20, sort: 'workDate,desc' },
+      url: '/api/pochi-assignments',
+      params: { assignmentDate: '2026-12-10', pochiId: 5, page: 1, size: 20 },
     })
+    expect(calls).toContainEqual({
+      url: '/api/settlements',
+      params: { workDate: '2026-12-10', pochiId: 5, page: 1, size: 20, sort: 'workDate,desc' },
+    })
+  })
+
+  it.each(['/api/pochi-assignments', '/api/settlements'])('fails rather than returning partial availability when a later %s page fails', async (endpoint) => {
+    api.defaults.adapter = (async (config) => {
+      const page = Number(config.params?.page ?? 0)
+      if (config.url === endpoint && page === 1) {
+        const response = { data: {}, status: 500, statusText: '', headers: new AxiosHeaders(), config }
+        throw new AxiosError('Page failed', undefined, config, undefined, response)
+      }
+      const data = {
+        content: config.url === '/api/pochi-assignments' ? [assignment(11, 'MORNING')] : [settlement(30, 11)],
+        number: page, size: 20, totalElements: 2, totalPages: 2, last: page === 1,
+      }
+      return { data, status: 200, statusText: '', headers: new AxiosHeaders(), config }
+    }) satisfies AxiosAdapter
+    await expect(getSettlementAvailability({ workDate: '2026-12-10', pochiId: 5 })).rejects.toMatchObject({ response: { status: 500 } })
   })
 
   it('uses the resolver endpoint and CSRF-protected Settlement mutations with exact contracts', async () => {
