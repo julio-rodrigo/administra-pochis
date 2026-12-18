@@ -7,6 +7,7 @@ import { authKeys } from '../../auth/utils/queryKeys'
 import { createAssignment, deleteAssignment, updateAssignment } from '../api/assignments.api'
 import type { AssignmentResponse } from '../types/assignment.types'
 import { assignmentKeys } from '../utils/queryKeys'
+import { closingKeys } from '../../weekly-closings/hooks/useWeeklyClosings'
 import { useAssignment } from './useAssignment'
 import { useCreateAssignment, useDeleteAssignment, useUpdateAssignment } from './useAssignmentMutations'
 
@@ -42,6 +43,7 @@ describe('assignment hooks', () => {
     const result = await hook.result.current.mutateAsync({ ...request, shift: 'FULL_DAY' })
     expect(result).toHaveLength(2)
     expect(invalidate).toHaveBeenCalledWith({ queryKey: assignmentKeys.lists() })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: closingKeys.all })
   })
 
   it('updates and deletes detail, invalidating lists', async () => {

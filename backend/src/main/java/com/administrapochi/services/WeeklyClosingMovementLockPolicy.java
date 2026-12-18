@@ -21,8 +21,8 @@ public class WeeklyClosingMovementLockPolicy {
     public void validateUnlocked(Integer pochiId, LocalDate date) {
         if (weeklyClosingRepository.existsProtectedMovementForPochiAndDate(pochiId, date, LOCKING_STATUSES)) {
             throw new WeeklyClosingConflictException(
-                    "Movements for Pochi " + pochiId + " on " + date
-                            + " are locked by a closed Weekly Closing.");
+                    "Los movimientos para el Pochi " + pochiId + " en " + date
+                            + " estan bloqueados, el Administrador hizo el cierre.");
         }
     }
 }

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { authKeys } from '../../auth/utils/queryKeys'
+import { closingKeys } from '../../weekly-closings/hooks/useWeeklyClosings'
 import { createAssignment, deleteAssignment, updateAssignment } from '../api/assignments.api'
 import type { AssignmentCreateRequest, AssignmentUpdateRequest } from '../types/assignment.types'
 import { assignmentKeys } from '../utils/queryKeys'
@@ -16,6 +17,7 @@ export function useCreateAssignment() {
     onSuccess: async (_assignments, _request, session) => {
       if (session !== currentSessionQuery(queryClient)) return
       await queryClient.invalidateQueries({ queryKey: assignmentKeys.lists() })
+      if (session === currentSessionQuery(queryClient)) await queryClient.invalidateQueries({ queryKey: closingKeys.all })
     },
   })
 }
@@ -32,6 +34,7 @@ export function useUpdateAssignment(id: number) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: assignmentKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: assignmentKeys.detail(id), exact: true }),
+        queryClient.invalidateQueries({ queryKey: closingKeys.all }),
       ])
     },
   })
@@ -49,6 +52,7 @@ export function useDeleteAssignment(id: number) {
       if (session !== currentSessionQuery(queryClient)) return
       queryClient.removeQueries({ queryKey: assignmentKeys.detail(id), exact: true })
       await queryClient.invalidateQueries({ queryKey: assignmentKeys.lists() })
+      if (session === currentSessionQuery(queryClient)) await queryClient.invalidateQueries({ queryKey: closingKeys.all })
     },
   })
 }

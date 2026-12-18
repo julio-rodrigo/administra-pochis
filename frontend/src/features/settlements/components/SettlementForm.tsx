@@ -11,6 +11,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from '../../../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../components/ui/select'
 import { Skeleton } from '../../../components/ui/skeleton'
+import { withReturnTo, type readCreationContext } from '../../../lib/navigationContext'
 import { apiErrorMessage } from '../../../services/apiError'
 import { authKeys } from '../../auth/utils/queryKeys'
 import { assignmentShiftLabel } from '../../assignments/utils/assignmentLabels'
@@ -27,9 +28,10 @@ import type {
 import { amountInputValue, amountToMinorUnits, formatAmount, formatMinorUnits } from '../utils/settlementMoney'
 import type { SettlementFormInput, SettlementFormOutput } from '../schemas/settlement.schema'
 
-export function SettlementForm({ settlement, pochis = [] }: Readonly<{
+export function SettlementForm({ settlement, pochis = [], context }: Readonly<{
   settlement?: SettlementResponse
   pochis?: PochiResponse[]
+  context?: ReturnType<typeof readCreationContext>
 }>) {
   const creating = settlement === undefined
   const navigate = useNavigate()
@@ -39,8 +41,8 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
   const submitting = useRef(false)
   const allowNavigation = useRef(false)
   const lastAppliedPreview = useRef('')
-  const [workDate, setWorkDate] = useState('')
-  const [pochiId, setPochiId] = useState('')
+  const [workDate, setWorkDate] = useState(context?.date ?? '')
+  const [pochiId, setPochiId] = useState(() => context?.pochiId && pochis.some((p) => p.id === context.pochiId) ? String(context.pochiId) : '')
   const [driverChoice, setDriverChoice] = useState<{ id: string; availability: SettlementAvailability | undefined } | null>(null)
   const [selection, setSelection] = useState<{ availability: SettlementAvailability | undefined; context: string; ids: number[] }>({
     availability: undefined, context: '', ids: [],
@@ -98,7 +100,7 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
   const pending = form.formState.isSubmitting || create.isPending || update.isPending
   const hasUnsavedChanges = isDirty || selectedIds.length > 0 || Boolean(workDate || pochiId || driverId)
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !allowNavigation.current && hasUnsavedChanges
-    && nextLocation.pathname !== '/login' && currentLocation.pathname !== nextLocation.pathname)
+    && nextLocation.pathname !== '/login' && (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))
   const selectedToken = `${workDate}|${pochiId}|${effectiveDriverId}|${[...selectedIds].sort((a, b) => a - b).join(',')}`
   const acceptedAmountValue = useWatch({ control: form.control, name: 'acceptedAmount' })
   const parsedAcceptedAmount = acceptedAmountSchema.safeParse(acceptedAmountValue)
@@ -196,7 +198,7 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
       toast.success(creating ? 'Liquidación creada.' : 'Liquidación actualizada.')
       if (previewChanged) toast.warning(`El importe esperado definitivo es ${formatAmount(response.expectedAmount)}; el backend recalculó la regla al guardar.`)
       allowNavigation.current = true
-      void navigate(`/app/settlements/${response.id}`, { replace: true })
+      void navigate(context?.returnTo ?? `/app/settlements/${response.id}`, { replace: true })
     } catch (error: unknown) {
       if (session !== queryClient.getQueryCache().find({ queryKey: authKeys.currentUser(), exact: true })) return
       const status = isAxiosError(error) ? error.response?.status : undefined
@@ -205,7 +207,10 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
         form.setError('root', { message })
         toast.error(message)
       }
-      if (creating && status === 409) clearSelection()
+      if (creating && status === 409) {
+        setPendingValues(null)
+        setConfirmationOpen(false)
+      }
     } finally {
       submitting.current = false
     }
@@ -224,6 +229,7 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
     </Link>
     <h1 className="rounded-lg border p-3 text-2xl font-semibold tracking-tight shadow-lg md:text-3xl">{settlement ? 'Editar liquidación' : 'Nueva liquidación'}</h1>
     <Card className="shadow-lg"><CardContent>
+      {creating && context?.pochiId && !pochis.some((p) => p.id === context.pochiId) ? <p role="alert" className="mb-4 text-sm text-destructive">El Pochi precargado no está disponible. Selecciona un Pochi del catálogo.</p> : null}
       <form className="grid gap-5" noValidate onSubmit={(event) => void form.handleSubmit(beginConfirmation)(event)}>
         {creating && <>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -259,7 +265,7 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
               {availability.assignments.length === 0 && <div role="status" className="rounded-lg border bg-muted/30 p-4 text-sm">
                 <p>No existen asignaciones para estos criterios.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button nativeButton={false} role="link" variant="outline" render={<Link to="/app/assignments/new" onClick={() => { allowNavigation.current = true }} />}>Crear asignación</Button>
+                  <Button nativeButton={false} role="link" variant="outline" render={<Link to={withReturnTo('/app/assignments/new', context?.returnTo ?? null)} />}>Crear asignación</Button>
                   <Button type="button" variant="outline" onClick={() => document.getElementById('settlement-work-date')?.focus()}>Cambiar criterios</Button>
                 </div>
               </div>}
@@ -360,7 +366,7 @@ export function SettlementForm({ settlement, pochis = [] }: Readonly<{
         {errors.root && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{errors.root.message}</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={canSubmit}>{pending ? 'Guardando...' : settlement ? 'Revisar cambios' : 'Revisar liquidación'}</Button>
-          <Button nativeButton={false} role="link" variant="outline" render={<Link to={settlement ? `/app/settlements/${settlement.id}` : '/app/settlements'} />}>Cancelar</Button>
+          <Button nativeButton={false} role="link" variant="outline" render={<Link to={settlement ? `/app/settlements/${settlement.id}` : context?.returnTo ?? '/app/settlements'} />}>Cancelar</Button>
         </div>
       </form>
     </CardContent></Card>

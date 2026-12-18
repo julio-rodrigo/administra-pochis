@@ -75,6 +75,15 @@ function setup(user: AuthenticatedUser, options: {
     requests.push({ url, method, params: config.params, data: config.data, csrf: config.headers.get('X-CSRF-TOKEN') })
     if (url === '/api/auth/me') return { data: user, status: 200, statusText: '', headers: new AxiosHeaders(), config }
     if (url === '/api/auth/csrf') return { data: { headerName: 'X-CSRF-TOKEN', parameterName: '_csrf', token: 'test-token' }, status: 200, statusText: '', headers: new AxiosHeaders(), config }
+    if (url === '/api/weekly-closings/10') return {
+      data: {
+        id: 10, ownerId: 2, status: 'OPEN', weekNumber: 50, weekYear: 2026,
+        weekStart: '2026-12-07', weekEnd: '2026-12-13', pochiIds: [5], reopens: [],
+        unresolvedDays: [{ pochiId: 5, date: '2026-12-10', reason: 'MISSING_SETTLEMENT' }],
+        resolvedDayCount: 6, totalDayCount: 7, complete: false,
+      },
+      status: 200, statusText: '', headers: new AxiosHeaders(), config,
+    }
     if (url === '/api/pochis') return {
       data: [
         { id: 5, economicNumber: 'P-5', active: true, ownerId: 1, unionName: 'UNTRAC', licensePlate: null, createdAt: '', updatedAt: '' },
@@ -153,6 +162,37 @@ async function select(label: RegExp | string, option: string) {
 }
 
 describe('Settlements Management', () => {
+  it('requires explicit contextual selection and returns to server closing progress without assuming every shift was settled', async () => {
+    const test = setup(admin, { path: '/app/settlements/new?pochiId=5&workDate=2026-12-10&returnTo=%2Fapp%2Fweekly-closings%2F10' })
+    expect(await screen.findByLabelText('Fecha de trabajo *')).toHaveProperty('value', '2026-12-10')
+    expect(screen.getByRole('combobox', { name: 'Pochi *' }).textContent).toContain('P-5')
+    const morning = await screen.findByRole('checkbox', { name: 'Seleccionar turno Mañana' })
+    const afternoon = screen.getByRole('checkbox', { name: 'Seleccionar turno Tarde' })
+    expect(morning).toHaveProperty('checked', false)
+    expect(afternoon).toHaveProperty('checked', false)
+    expect(screen.getByRole('button', { name: 'Revisar liquidación' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('link', { name: 'Volver al cierre' }).getAttribute('href')).toBe('/app/weekly-closings/10')
+    expect(test.requests.some((request) => request.url === '/api/settlement-rules/resolve' || request.method !== 'get')).toBe(false)
+    expect(test.requests.some((request) => request.url === '/api/pochi-assignments' && request.params?.assignmentDate === '2026-12-10' && request.params?.pochiId === 5)).toBe(true)
+    fireEvent.click(morning)
+    await waitFor(() => expect(screen.getByLabelText('Importe aceptado *')).toHaveProperty('value', '250.00'))
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar liquidación' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar y crear' }))
+    expect(await screen.findByText('6 / 7 días resueltos')).toBeTruthy()
+    expect(test.router.state.location.pathname).toBe('/app/weekly-closings/10')
+    expect(JSON.parse(String(test.requests.find((request) => request.method === 'post')?.data)).pochiAssignmentIds).toEqual([8])
+    expect(screen.getByRole('link', { name: 'Registrar liquidación' })).toBeTruthy()
+    expect(test.requests.some((request) => request.url === '/api/weekly-closings/10')).toBe(true)
+  })
+
+  it('rejects external return URLs and malformed context without creating data', async () => {
+    const test = setup(admin, { path: '/app/settlements/new?pochiId=bad&workDate=2026-02-30&returnTo=https://evil.test' })
+    expect(await screen.findByText(/El contexto de navegación contiene valores inválidos/)).toBeTruthy()
+    expect(await screen.findByLabelText('Fecha de trabajo *')).toHaveProperty('value', '')
+    expect(screen.queryByRole('link', { name: 'Volver al cierre' })).toBeNull()
+    expect(test.requests.some((request) => request.url === '/api/pochi-assignments' || request.method !== 'get')).toBe(false)
+  })
+
   it('lists settlements responsively with expected, accepted and informational difference', async () => {
     setup(admin)
     await screen.findByText('Liquidación #30')
@@ -229,6 +269,27 @@ describe('Settlements Management', () => {
     await select('Pochi *', 'P-5')
     expect(await screen.findByText('Todas las asignaciones compatibles de esta combinación ya están liquidadas.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Ver liquidaciones' })).toBeTruthy()
+  })
+
+  it('preserves contextual form values and valid selections after a 409 without reporting success', async () => {
+    const test = setup(admin, { conflict: true, path: '/app/settlements/new?pochiId=5&workDate=2026-12-10&returnTo=%2Fapp%2Fweekly-closings%2F10' })
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar turno Mañana' }))
+    await waitFor(() => expect(screen.getByLabelText('Importe aceptado *')).toHaveProperty('value', '250.00'))
+    fireEvent.click(screen.getByLabelText('Modificar importe aceptado'))
+    fireEvent.change(screen.getByLabelText('Importe aceptado *'), { target: { value: '240.00' } })
+    fireEvent.change(screen.getByLabelText('Justificación del ajuste'), { target: { value: 'Conservar ajuste' } })
+    fireEvent.change(screen.getByLabelText('Notas'), { target: { value: 'Conservar notas' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar liquidación' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar y crear' }))
+    expect(await screen.findByText('Una asignación ya fue liquidada.')).toBeTruthy()
+    expect(screen.getByLabelText('Fecha de trabajo *')).toHaveProperty('value', '2026-12-10')
+    expect(screen.getByLabelText('Importe aceptado *')).toHaveProperty('value', '240.00')
+    expect(screen.getByLabelText('Justificación del ajuste')).toHaveProperty('value', 'Conservar ajuste')
+    expect(screen.getByLabelText('Notas')).toHaveProperty('value', 'Conservar notas')
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno Mañana' })).toHaveProperty('checked', true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(test.router.state.location.pathname).toBe('/app/settlements/new')
+    expect(toast.success).not.toHaveBeenCalled()
   })
 
   it('offers distinct drivers with available shifts only and selects the chosen driver’s shifts', async () => {

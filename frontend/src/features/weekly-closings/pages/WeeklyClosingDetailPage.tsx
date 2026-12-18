@@ -44,17 +44,62 @@ export function WeeklyClosingDetailPage() {
           {closing.adminClosedAt && <div><dt>Cierre administrativo</dt><dd>{closing.adminClosedAt}</dd></div>}
           {closing.ownerClosedAt && <div><dt>Cierre definitivo</dt><dd>{closing.ownerClosedAt}</dd></div>}
           {closing.closingComment && <div><dt>Comentario</dt><dd className="whitespace-pre-wrap break-words">{closing.closingComment}</dd></div>}
-        </dl><p className="mt-4 text-sm text-muted-foreground">La disponibilidad del cierre depende de las validaciones del servidor.</p></CardContent></Card>
-        <Card className='shadow-lg'><CardHeader><CardTitle>Pochis incluidos</CardTitle></CardHeader><CardContent>
-          {pochis.isError && <p role="status">No se pudieron cargar las etiquetas actuales; se muestran los identificadores.</p>}
-          {closing.pochiIds.length ? <ul className="list-disc pl-5">{closing.pochiIds.map((pochiId) => <li key={pochiId}>{names.get(pochiId) ?? `Pochi #${pochiId}`}</li>)}</ul> : <p>No hay Pochis visibles.</p>}
-        </CardContent></Card>
-        <Card className='shadow-lg'><CardHeader><CardTitle>Días pendientes</CardTitle></CardHeader><CardContent><PendingDays days={closing.unresolvedDays} names={names} />
-          {conflict?.closingId === closing.id && <div className="mt-4"><h3 className="font-semibold">Pendientes informados por el último intento</h3><PendingDays days={conflict.days} names={names} /></div>}
-        </CardContent></Card>
-        <Card className='shadow-lg'><CardHeader><CardTitle>Historial de reaperturas</CardTitle></CardHeader><CardContent>
-          {closing.reopens?.length ? <ul className="space-y-3">{closing.reopens.map((reopen) => <li key={reopen.id} className="rounded border p-3"><p>{reopen.reopenedAt} · {reopen.reopenedByName ?? `Usuario #${reopen.reopenedById}`}</p><p className="whitespace-pre-wrap break-words">{reopen.reason}</p></li>)}</ul> : <p>Sin historial disponible para esta consulta.</p>}
-        </CardContent></Card>
+        </dl><p className="mt-4 text-sm text-muted-foreground">
+            La disponibilidad del cierre depende de las validaciones del servidor.
+          </p></CardContent>
+        </Card>
+        <Card className='shadow-lg'>
+          <CardHeader><CardTitle>Pochis incluidos</CardTitle></CardHeader>
+          <CardContent>
+            {
+              pochis.isError &&
+              <p role="status">No se pudieron cargar las etiquetas actuales; se muestran los identificadores.</p>
+            }
+            {
+              closing.pochiIds.length ?
+                <ul className="list-disc pl-5">{closing.pochiIds.map(
+                  (pochiId) =>
+                    <li key={pochiId}>{names.get(pochiId) ?? `Pochi #${pochiId}`}
+                    </li>
+                )}
+                </ul> : <p>No hay Pochis visibles.</p>
+            }
+          </CardContent>
+        </Card>
+        <Card className='shadow-lg'>
+          <CardHeader><CardTitle>Días pendientes</CardTitle></CardHeader>
+          <CardContent>
+            <PendingDays
+              days={closing.unresolvedDays}
+              names={names}
+              closingId={closing.id}
+              canResolve={user.role === 'ADMIN'} />
+            {
+              conflict?.closingId === closing.id &&
+              <div className="mt-4">
+                <h3 className="font-semibold">Pendientes informados por el último intento</h3>
+                <PendingDays days={conflict.days} names={names} closingId={closing.id} canResolve={user.role === 'ADMIN'} />
+              </div>
+            }
+          </CardContent>
+        </Card>
+        <Card className='shadow-lg'>
+          <CardHeader><CardTitle>Historial de reaperturas</CardTitle></CardHeader>
+          <CardContent>
+            {
+              closing.reopens?.length ?
+                <ul className="space-y-3">
+                  {
+                    closing.reopens.map((reopen) =>
+                      <li key={reopen.id} className="rounded border p-3">
+                        <p>{reopen.reopenedAt} · {reopen.reopenedByName ?? `Usuario #${reopen.reopenedById}`}</p>
+                        <p className="whitespace-pre-wrap break-words">{reopen.reason}</p>
+                      </li>
+                    )
+                  }
+                </ul> : <p>Sin historial disponible para esta consulta.</p>
+            }
+          </CardContent></Card>
       </div>}
     </>}
   </section>

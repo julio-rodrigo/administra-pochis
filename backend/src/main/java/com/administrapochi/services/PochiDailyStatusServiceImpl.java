@@ -200,6 +200,6 @@ public class PochiDailyStatusServiceImpl implements PochiDailyStatusService {
     }
 
     private PochiDailyStatusConflictException duplicateStatus() {
-        return new PochiDailyStatusConflictException("A daily status already exists for this Pochi and date.");
+        return new PochiDailyStatusConflictException("El pochi ya cuenta con estatus para esta fecha.");
     }
 }

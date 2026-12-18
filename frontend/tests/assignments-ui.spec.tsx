@@ -41,6 +41,12 @@ function setup(user: AuthenticatedUser, options: { path?: string; inactive?: boo
     else if (url === '/api/auth/csrf') data = { headerName: 'X-CSRF-TOKEN', parameterName: '_csrf', token: 'test-token' }
     else if (url === '/api/pochis') data = [{ id: 5, economicNumber: 'P-5', active: !options.inactive }, { id: 6, economicNumber: 'P-6', active: true }]
     else if (url === '/api/drivers') data = [{ id: 7, fullName: 'Ana López', employmentStatus: options.inactive ? 'INACTIVE' : 'ACTIVE' }, { id: 9, fullName: 'Luis Pérez', employmentStatus: 'ACTIVE' }]
+    else if (url === '/api/weekly-closings/10') data = {
+      id: 10, ownerId: 2, status: 'OPEN', weekNumber: 50, weekYear: 2026,
+      weekStart: '2026-12-07', weekEnd: '2026-12-13', pochiIds: [5], reopens: [],
+      unresolvedDays: [{ pochiId: 5, date: '2026-12-10', reason: 'MISSING_SETTLEMENT' }],
+      resolvedDayCount: 6, totalDayCount: 7, complete: false,
+    }
     else if (url === '/api/pochi-assignments' && method === 'get') {
       if (listFailures > 0) {
         listFailures--
@@ -90,6 +96,25 @@ async function select(label: RegExp | string, option: string) {
 }
 
 describe('Pochi assignments', () => {
+  it('preloads closing context without auto-saving and returns to server-reported pending settlements after saving', async () => {
+    const test = setup(admin, { path: '/app/assignments/new?pochiId=5&assignmentDate=2026-12-10&returnTo=%2Fapp%2Fweekly-closings%2F10' })
+    expect(await screen.findByLabelText('Fecha de asignación *')).toHaveProperty('value', '2026-12-10')
+    expect(screen.getByRole('combobox', { name: 'Pochi *' }).textContent).toContain('P-5')
+    expect(screen.getByRole('combobox', { name: 'Conductor *' }).textContent).toContain('Selecciona un conductor')
+    expect(screen.getByRole('combobox', { name: 'Turno *' }).textContent).toContain('Selecciona un turno')
+    expect(screen.getByRole('link', { name: 'Volver al cierre' }).getAttribute('href')).toBe('/app/weekly-closings/10')
+    expect(screen.getByRole('link', { name: 'Cancelar' }).getAttribute('href')).toBe('/app/weekly-closings/10')
+    expect(test.requests.some((request) => request.method !== 'get')).toBe(false)
+    await select('Conductor *', 'Ana López')
+    await select('Turno *', 'Mañana')
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(await screen.findByText('6 / 7 días resueltos')).toBeTruthy()
+    expect(test.router.state.location.pathname).toBe('/app/weekly-closings/10')
+    expect(screen.getByRole('link', { name: 'Registrar liquidación' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Registrar estado diario' })).toBeNull()
+    expect(test.requests.some((request) => request.url === '/api/weekly-closings/10')).toBe(true)
+  })
+
   it('renders independent morning and afternoon badges in the mobile cards and desktop table', async () => {
     setup(admin, { records: [assignment, { ...assignment, id: 9, shift: 'AFTERNOON' }] })
     await screen.findAllByText('Ana López')

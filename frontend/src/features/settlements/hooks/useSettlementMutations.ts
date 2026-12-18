@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { authKeys } from '../../auth/utils/queryKeys'
 import { assignmentKeys } from '../../assignments/utils/queryKeys'
+import { closingKeys } from '../../weekly-closings/hooks/useWeeklyClosings'
 import {
   createSettlement,
   deleteSettlement,
@@ -19,6 +20,7 @@ async function invalidateAvailability(queryClient: ReturnType<typeof useQueryCli
     queryClient.invalidateQueries({ queryKey: settlementKeys.lists() }),
     queryClient.invalidateQueries({ queryKey: settlementKeys.availability() }),
     queryClient.invalidateQueries({ queryKey: assignmentKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: closingKeys.all }),
   ])
 }
 
@@ -52,6 +54,7 @@ export function useUpdateSettlement(id: number) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: settlementKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: settlementKeys.detail(id), exact: true }),
+        queryClient.invalidateQueries({ queryKey: closingKeys.all }),
       ])
     },
   })

@@ -25,6 +25,9 @@ import { SettlementRuleDetailPage } from '../../features/settlement-rules/pages/
 import { SettlementRuleFormPage } from '../../features/settlement-rules/pages/SettlementRuleFormPage'
 import { WeeklyClosingsPage } from '../../features/weekly-closings/pages/WeeklyClosingsPage'
 import { WeeklyClosingDetailPage } from '../../features/weekly-closings/pages/WeeklyClosingDetailPage'
+import { DailyStatusesPage } from '../../features/daily-statuses/pages/DailyStatusesPage'
+import { DailyStatusDetailPage } from '../../features/daily-statuses/pages/DailyStatusDetailPage'
+import { DailyStatusFormPage } from '../../features/daily-statuses/pages/DailyStatusFormPage'
 
 export const routes = [
   {
@@ -59,9 +62,13 @@ export const routes = [
               { path: '/app/settlements/:id', element: <SettlementDetailPage /> },
               { path: '/app/weekly-closings', element: <WeeklyClosingsPage /> },
               { path: '/app/weekly-closings/:id', element: <WeeklyClosingDetailPage /> },
+              { path: '/app/daily-statuses', element: <DailyStatusesPage /> },
+              { path: '/app/daily-statuses/:id', element: <DailyStatusDetailPage /> },
               {
                 element: <RequireRole roles={adminRoles} />,
                 children: [
+                  { path: '/app/daily-statuses/new', element: <DailyStatusFormPage /> },
+                  { path: '/app/daily-statuses/:id/edit', element: <DailyStatusFormPage /> },
                   { path: '/app/pochis/new', element: <PochiFormPage /> },
                   { path: '/app/pochis/:id/edit', element: <PochiFormPage /> },
                   { path: '/app/drivers/new', element: <DriverFormPage /> },
@@ -78,7 +85,7 @@ export const routes = [
                   { path: '/app/rules/settlement-rules/:id/edit', element: <SettlementRuleFormPage /> },
                 ],
               },
-              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.roles.includes('OWNER')).map((item) => ({
+              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.path !== '/app/daily-statuses' && item.roles.includes('OWNER')).map((item) => ({
                 path: `${item.path}/*`,
                 element: <ShellPlaceholder title={item.label} />,
               })),

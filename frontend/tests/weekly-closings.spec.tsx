@@ -105,6 +105,36 @@ describe('Semanas ISO', () => {
 })
 
 describe('Cierres semanales', () => {
+  it('offers resolution links on the corresponding day with exact Pochi, date and safe return context', async () => {
+    const test = setup({ path: '/app/weekly-closings/10' })
+    const daily = await screen.findByRole('link', { name: 'Registrar estado diario' })
+    const assignment = screen.getByRole('link', { name: 'Crear asignación' })
+    const settlement = screen.getByRole('link', { name: 'Registrar liquidación' })
+    const expectations = [
+      [daily, '/app/daily-statuses/new', 'statusDate', '2020-12-28', '5'],
+      [assignment, '/app/assignments/new', 'assignmentDate', '2020-12-28', '5'],
+      [settlement, '/app/settlements/new', 'workDate', '2020-12-29', '9'],
+    ] as const
+    for (const [link, pathname, dateField, date, pochiId] of expectations) {
+      const url = new URL(link.getAttribute('href')!, 'https://test.local')
+      expect(url.pathname).toBe(pathname)
+      expect(url.searchParams.get('pochiId')).toBe(pochiId)
+      expect(url.searchParams.get(dateField)).toBe(date)
+      expect(url.searchParams.get('returnTo')).toBe('/app/weekly-closings/10')
+      expect(url.searchParams.has('assignmentId')).toBe(false)
+      expect(link.closest('li')?.textContent).toContain(date)
+    }
+    expect(test.requests.some((r) => r.method === 'post')).toBe(false)
+  })
+
+  it('does not expose pending-day resolution actions to OWNER', async () => {
+    setup({ user: owner, path: '/app/weekly-closings/10' })
+    await screen.findByText('12 / 14 días resueltos')
+    for (const name of ['Registrar estado diario', 'Crear asignación', 'Registrar liquidación']) {
+      expect(screen.queryByRole('link', { name })).toBeNull()
+    }
+  })
+
   it('aplica y limpia filtros, con tabla y tarjetas', async () => {
     const test = setup()
     await screen.findByRole('heading', { name: 'Cierres semanales' })

@@ -11,6 +11,7 @@ import { Card, CardContent } from '../../../components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../../components/ui/dialog'
 import { Input } from '../../../components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../components/ui/select'
+import type { readCreationContext } from '../../../lib/navigationContext'
 import { authKeys } from '../../auth/utils/queryKeys'
 import type { DriverResponse } from '../../drivers/types/driver.types'
 import type { PochiResponse } from '../../pochis/types/pochi.types'
@@ -30,10 +31,11 @@ const fieldMessages = {
   notes: 'Revisa las notas.',
 } as const
 
-export function AssignmentForm({ assignment, pochis, drivers }: Readonly<{
+export function AssignmentForm({ assignment, pochis, drivers, context }: Readonly<{
   assignment?: AssignmentResponse
   pochis: PochiResponse[]
   drivers: DriverResponse[]
+  context?: ReturnType<typeof readCreationContext>
 }>) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -44,8 +46,8 @@ export function AssignmentForm({ assignment, pochis, drivers }: Readonly<{
   const form = useForm<FormInput, unknown, FormOutput>({
     resolver: zodResolver(createAssignmentSchema),
     defaultValues: {
-      assignmentDate: assignment?.assignmentDate ?? '',
-      pochiId: assignment?.pochiId ?? 0,
+      assignmentDate: assignment?.assignmentDate ?? context?.date ?? '',
+      pochiId: assignment?.pochiId ?? (pochis.some((p) => p.id === context?.pochiId && p.active) ? context?.pochiId : 0),
       driverId: assignment?.driverId ?? 0,
       shift: assignment?.shift === 'MORNING' || assignment?.shift === 'AFTERNOON' ? assignment.shift : undefined,
       notes: assignment?.notes ?? '',
@@ -54,7 +56,7 @@ export function AssignmentForm({ assignment, pochis, drivers }: Readonly<{
   const { errors, isDirty } = form.formState
   const pending = form.formState.isSubmitting || create.isPending || update.isPending
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !allowNavigation.current && isDirty
-    && nextLocation.pathname !== '/login' && currentLocation.pathname !== nextLocation.pathname)
+    && nextLocation.pathname !== '/login' && (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search))
   useEffect(() => {
     if (!isDirty) return
     const preventUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -97,7 +99,7 @@ export function AssignmentForm({ assignment, pochis, drivers }: Readonly<{
         if (session !== queryClient.getQueryCache().find({ queryKey: authKeys.currentUser(), exact: true })) return
         toast.success(result.length === 1 ? 'Se creó 1 asignación.' : `Se crearon ${result.length} asignaciones.`)
         allowNavigation.current = true
-        void navigate('/app/assignments', { replace: true })
+        void navigate(context?.returnTo ?? '/app/assignments', { replace: true })
       }
     } catch (error: unknown) {
       if (session !== queryClient.getQueryCache().find({ queryKey: authKeys.currentUser(), exact: true })) return
@@ -128,6 +130,7 @@ export function AssignmentForm({ assignment, pochis, drivers }: Readonly<{
 
   return <>
     <Card className="shadow-lg"><CardContent>
+      {!assignment && context?.pochiId && !activePochis.some((p) => p.id === context.pochiId) ? <p role="alert" className="mb-4 text-sm text-destructive">El Pochi precargado no está disponible para asignación. Selecciona un Pochi activo.</p> : null}
       <form className="grid gap-4" onSubmit={(event) => void form.handleSubmit(onSubmit)(event)} noValidate>
         <div className="grid gap-1.5"><label htmlFor="assignment-date" className="text-sm font-medium">Fecha de asignación *</label>
           <Input id="assignment-date" type="date" aria-required="true" aria-invalid={Boolean(errors.assignmentDate)} aria-describedby={errors.assignmentDate ? 'assignment-date-error' : undefined} {...form.register('assignmentDate')} />
@@ -161,7 +164,7 @@ export function AssignmentForm({ assignment, pochis, drivers }: Readonly<{
           {errors.notes && <p id="assignment-notes-error" role="alert" className="text-sm text-destructive">{errors.notes.message}</p>}
         </div>
         {errors.root && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{errors.root.message}</p>}
-        <div className="flex flex-wrap gap-2"><Button type="submit" disabled={pending}>{pending ? 'Guardando...' : 'Guardar'}</Button><Button nativeButton={false} role="link" variant="outline" render={<Link to={assignment ? `/app/assignments/${assignment.id}` : '/app/assignments'} />}>Cancelar</Button></div>
+        <div className="flex flex-wrap gap-2"><Button type="submit" disabled={pending}>{pending ? 'Guardando...' : 'Guardar'}</Button><Button nativeButton={false} role="link" variant="outline" render={<Link to={assignment ? `/app/assignments/${assignment.id}` : context?.returnTo ?? '/app/assignments'} />}>Cancelar</Button></div>
       </form>
     </CardContent></Card>
     <Dialog open={blocker.state === 'blocked'} onOpenChange={(open) => { if (!open && blocker.state === 'blocked') blocker.reset() }}>
