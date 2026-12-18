@@ -23,6 +23,8 @@ import { RulesCatalogPage } from '../../features/settlement-rules/pages/RulesCat
 import { SettlementRulesPage } from '../../features/settlement-rules/pages/SettlementRulesPage'
 import { SettlementRuleDetailPage } from '../../features/settlement-rules/pages/SettlementRuleDetailPage'
 import { SettlementRuleFormPage } from '../../features/settlement-rules/pages/SettlementRuleFormPage'
+import { WeeklyClosingsPage } from '../../features/weekly-closings/pages/WeeklyClosingsPage'
+import { WeeklyClosingDetailPage } from '../../features/weekly-closings/pages/WeeklyClosingDetailPage'
 
 export const routes = [
   {
@@ -55,6 +57,8 @@ export const routes = [
               { path: '/app/assignments/:id', element: <AssignmentDetailPage /> },
               { path: '/app/settlements', element: <SettlementsPage /> },
               { path: '/app/settlements/:id', element: <SettlementDetailPage /> },
+              { path: '/app/weekly-closings', element: <WeeklyClosingsPage /> },
+              { path: '/app/weekly-closings/:id', element: <WeeklyClosingDetailPage /> },
               {
                 element: <RequireRole roles={adminRoles} />,
                 children: [
@@ -74,7 +78,7 @@ export const routes = [
                   { path: '/app/rules/settlement-rules/:id/edit', element: <SettlementRuleFormPage /> },
                 ],
               },
-              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.roles.includes('OWNER')).map((item) => ({
+              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.roles.includes('OWNER')).map((item) => ({
                 path: `${item.path}/*`,
                 element: <ShellPlaceholder title={item.label} />,
               })),
