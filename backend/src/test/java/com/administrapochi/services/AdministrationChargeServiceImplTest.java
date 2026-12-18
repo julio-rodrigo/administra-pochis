@@ -102,6 +102,8 @@ class AdministrationChargeServiceImplTest {
                 .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
         lenient().when(chargeRepository.existsByPochiIdAndChargeDate(POCHI_ID, CHARGE_DATE)).thenReturn(false);
         lenient().when(pochiRepository.findById(POCHI_ID)).thenReturn(Optional.of(pochi));
+        lenient().when(pochiRepository.findByIdForUpdate(POCHI_ID)).thenReturn(Optional.of(pochi));
+        lenient().when(dailyStatusPolicy.lockPochi(POCHI_ID)).thenReturn(pochi);
         lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(creator);
         lenient().when(chargeRepository.saveAndFlush(any(AdministrationCharge.class))).thenAnswer(invocation -> {
             AdministrationCharge charge = invocation.getArgument(0);

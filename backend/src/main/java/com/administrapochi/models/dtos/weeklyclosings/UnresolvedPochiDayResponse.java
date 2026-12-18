@@ -11,4 +11,5 @@ public class UnresolvedPochiDayResponse {
 
     private Integer pochiId;
     private LocalDate date;
+    private UnresolvedPochiDayReason reason;
 }

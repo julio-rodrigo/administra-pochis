@@ -74,7 +74,8 @@ public class PochiServiceImpl implements PochiService {
     @Override
     @Transactional
     public PochiResponse update(Integer id, UpdatePochiRequest request) {
-        Pochi pochi = findPochi(id);
+        Pochi pochi = pochiRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new PochiNotFoundException(id));
         String economicNumber = normalizeRequired(request.getEconomicNumber());
         String licensePlate = normalizeOptional(request.getLicensePlate());
 

@@ -12,6 +12,7 @@ import com.administrapochi.models.dtos.driverdebts.DriverDebtResponse;
 import com.administrapochi.models.entities.Driver;
 import com.administrapochi.models.entities.DriverDebt;
 import com.administrapochi.models.entities.DriverDebtPayment;
+import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.entities.Settlement;
 import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.DriverDebtStatus;
@@ -60,6 +61,10 @@ class DriverDebtServiceImplTest {
     private DriverDebtPaymentMapper paymentMapper;
     @Mock
     private AuthenticatedUserProvider authenticatedUserProvider;
+    @Mock
+    private PochiDailyStatusPolicy dailyStatusPolicy;
+    @Mock
+    private WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
     private final User actor = User.builder().id(37)
             .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
 
@@ -69,6 +74,10 @@ class DriverDebtServiceImplTest {
     @BeforeEach
     void setUp() {
         lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
+        lenient().when(dailyStatusPolicy.lockPochi(any()))
+                .thenAnswer(invocation -> Pochi.builder()
+                        .id(invocation.getArgument(0))
+                        .build());
     }
 
     @Test
@@ -124,7 +133,11 @@ class DriverDebtServiceImplTest {
     @Test
     void createsDebtAssociatedWithSettlementWithoutDerivingAmount() {
         Driver driver = Driver.builder().id(4).build();
-        Settlement settlement = Settlement.builder().id(8).acceptedAmount(new BigDecimal("300.00")).build();
+        Settlement settlement = Settlement.builder()
+                .id(8)
+                .pochi(Pochi.builder().id(82).build())
+                .acceptedAmount(new BigDecimal("300.00"))
+                .build();
         DriverDebtCreateRequest request = debtRequest("125.00");
         request.setSettlementId(8);
         when(driverRepository.findById(4)).thenReturn(Optional.of(driver));

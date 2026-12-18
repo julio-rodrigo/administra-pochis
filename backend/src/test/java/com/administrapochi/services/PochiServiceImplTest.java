@@ -222,7 +222,7 @@ class PochiServiceImplTest {
         pochi.setActive(false);
         UpdatePochiRequest request = updateRequest(" new-01 ", " plate-2 ");
         PochiResponse response = responseFor(pochi);
-        when(pochiRepository.findById(1)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.of(pochi));
         when(pochiRepository.existsByEconomicNumberAndIdNot("NEW-01", 1)).thenReturn(false);
         when(pochiRepository.existsByLicensePlateAndIdNot("PLATE-2", 1)).thenReturn(false);
         when(userRepository.findById(2)).thenReturn(Optional.of(owner()));
@@ -246,7 +246,7 @@ class PochiServiceImplTest {
     void updateAllowsExistingUniqueValuesAndClearsBlankLicensePlate() {
         Pochi pochi = existingPochi();
         UpdatePochiRequest request = updateRequest("p-01", " ");
-        when(pochiRepository.findById(1)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.of(pochi));
         when(pochiRepository.existsByEconomicNumberAndIdNot("P-01", 1)).thenReturn(false);
         when(userRepository.findById(2)).thenReturn(Optional.of(owner()));
         when(pochiRepository.save(pochi)).thenReturn(pochi);
@@ -263,7 +263,7 @@ class PochiServiceImplTest {
     void updateRejectsEconomicNumberUsedByAnotherPochi() {
         Pochi pochi = existingPochi();
         UpdatePochiRequest request = updateRequest("taken", "P-01");
-        when(pochiRepository.findById(1)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.of(pochi));
         when(pochiRepository.existsByEconomicNumberAndIdNot("TAKEN", 1)).thenReturn(true);
 
         assertThrows(DuplicateEconomicNumberException.class, () -> pochiService.update(1, request));
@@ -276,7 +276,7 @@ class PochiServiceImplTest {
     void updateRejectsLicensePlateUsedByAnotherPochi() {
         Pochi pochi = existingPochi();
         UpdatePochiRequest request = updateRequest("P-01", "taken");
-        when(pochiRepository.findById(1)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.of(pochi));
         when(pochiRepository.existsByEconomicNumberAndIdNot("P-01", 1)).thenReturn(false);
         when(pochiRepository.existsByLicensePlateAndIdNot("TAKEN", 1)).thenReturn(true);
 
@@ -288,7 +288,7 @@ class PochiServiceImplTest {
 
     @Test
     void updateThrowsWhenPochiDoesNotExist() {
-        when(pochiRepository.findById(1)).thenReturn(Optional.empty());
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.empty());
 
         assertThrows(PochiNotFoundException.class,
                 () -> pochiService.update(1, updateRequest("P-01", null)));
@@ -302,7 +302,7 @@ class PochiServiceImplTest {
         User newOwner = User.builder().id(3).role(UserRole.ADMIN).build();
         UpdatePochiRequest request = updateRequest("P-01", "MX-01");
         request.setOwnerId(3);
-        when(pochiRepository.findById(1)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.of(pochi));
         when(userRepository.findById(3)).thenReturn(Optional.of(newOwner));
         when(pochiRepository.save(pochi)).thenReturn(pochi);
         when(pochiMapper.toResponse(pochi)).thenAnswer(invocation -> responseFor(pochi));
@@ -320,7 +320,7 @@ class PochiServiceImplTest {
         User originalOwner = pochi.getOwner();
         UpdatePochiRequest request = updateRequest("P-01", null);
         request.setOwnerId(99);
-        when(pochiRepository.findById(1)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(1)).thenReturn(Optional.of(pochi));
         when(userRepository.findById(99)).thenReturn(Optional.empty());
 
         assertThrows(UserNotFoundException.class, () -> pochiService.update(1, request));

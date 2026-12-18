@@ -12,18 +12,22 @@ import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingCommentUpdate
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingReopenRequest;
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingResponse;
 import com.administrapochi.models.dtos.weeklyclosings.UnresolvedPochiDayResponse;
+import com.administrapochi.models.dtos.weeklyclosings.UnresolvedPochiDayReason;
 import com.administrapochi.models.entities.Pochi;
+import com.administrapochi.models.entities.PochiAssignment;
+import com.administrapochi.models.entities.PochiDailyStatus;
 import com.administrapochi.models.entities.User;
 import com.administrapochi.models.entities.WeeklyClosing;
 import com.administrapochi.models.entities.WeeklyClosingPochi;
 import com.administrapochi.models.entities.WeeklyClosingReopen;
+import com.administrapochi.models.enums.PochiDailyStatusType;
 import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.enums.WeeklyClosingStatus;
 import com.administrapochi.models.mappers.WeeklyClosingMapper;
 import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
-import com.administrapochi.repositories.PochiDayResolution;
 import com.administrapochi.repositories.PochiRepository;
+import com.administrapochi.repositories.SettlementRepository;
 import com.administrapochi.repositories.UserRepository;
 import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import com.administrapochi.repositories.WeeklyClosingRepository;
@@ -38,7 +42,9 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -53,6 +59,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
     private final PochiRepository pochiRepository;
     private final PochiAssignmentRepository assignmentRepository;
     private final PochiDailyStatusRepository dailyStatusRepository;
+    private final SettlementRepository settlementRepository;
     private final WeeklyClosingMapper mapper;
 
     @Override
@@ -73,7 +80,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
         List<Pochi> pochis = pochiRepository.findAllByOwner_IdOrderByIdAsc(owner.getId());
         if (pochis.isEmpty()) {
             throw new WeeklyClosingConflictException(
-                    "Owner with id " + owner.getId() + " has no Pochis to include in a weekly closing");
+                    "El usuario " + owner.getName() + " NO tiene Pochis para hacer un cierre de semana");
         }
 
         WeeklyClosing weeklyClosing = mapper.toEntity(request);
@@ -124,6 +131,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
             throw new WeeklyClosingConflictException(
                     "A weekly closing must contain at least one Pochi before Admin can close it");
         }
+        lockSnapshotPochis(closing.getPochiSnapshots());
         WeeklyClosingResponse completeness = toResponse(closing);
         if (!Boolean.TRUE.equals(completeness.getComplete())) {
             throw new WeeklyClosingIncompleteException(completeness.getUnresolvedDays());
@@ -325,6 +333,16 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
                         closingId, ownerId);
     }
 
+    private void lockSnapshotPochis(List<WeeklyClosingPochi> snapshots) {
+        snapshots.stream()
+                .map(snapshot -> snapshot.getPochi().getId())
+                .distinct()
+                .sorted()
+                .forEach(pochiId -> pochiRepository.findByIdForUpdate(pochiId)
+                        .orElseThrow(() -> new WeeklyClosingConflictException(
+                                "A Pochi included in the weekly closing no longer exists.")));
+    }
+
     private WeeklyClosingResponse toResponse(WeeklyClosing closing) {
         List<WeeklyClosingPochi> snapshots = closing.getPochiSnapshots();
         int totalDayCount = snapshots.size() * 7;
@@ -340,20 +358,48 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
         List<Integer> pochiIds = snapshots.stream()
                 .map(snapshot -> snapshot.getPochi().getId())
                 .toList();
-        Set<PochiDay> resolvedDays = new HashSet<>();
-        addResolvedDays(resolvedDays, assignmentRepository.findResolvedPochiDays(
-                pochiIds, closing.getWeekStart(), closing.getWeekEnd()));
-        addResolvedDays(resolvedDays, dailyStatusRepository.findResolvedPochiDays(
-                pochiIds, closing.getWeekStart(), closing.getWeekEnd()));
+        List<PochiAssignment> assignments = assignmentRepository.findAllByPochi_IdInAndAssignmentDateBetween(
+                pochiIds, closing.getWeekStart(), closing.getWeekEnd());
+        List<PochiDailyStatus> dailyStatuses = dailyStatusRepository.findAllByPochi_IdInAndStatusDateBetween(
+                pochiIds, closing.getWeekStart(), closing.getWeekEnd());
+        Map<PochiDay, List<PochiAssignment>> assignmentsByDay = assignments.stream()
+                .collect(Collectors.groupingBy(assignment -> new PochiDay(
+                        assignment.getPochi().getId(), assignment.getAssignmentDate())));
+        Set<Integer> assignmentIds = assignments.stream()
+                .map(PochiAssignment::getId)
+                .collect(Collectors.toSet());
+        Set<Integer> settledAssignmentIds = assignmentIds.isEmpty()
+                ? Set.of()
+                : settlementRepository.findSettledAssignmentIds(assignmentIds);
+        Set<PochiDay> statusDays = new HashSet<>();
+        Set<PochiDay> dayOffs = new HashSet<>();
+        for (PochiDailyStatus dailyStatus : dailyStatuses) {
+            PochiDay day = new PochiDay(dailyStatus.getPochi().getId(), dailyStatus.getStatusDate());
+            statusDays.add(day);
+            if (dailyStatus.getStatus() == PochiDailyStatusType.DAY_OFF) {
+                dayOffs.add(day);
+            }
+        }
 
         List<UnresolvedPochiDayResponse> unresolvedDays = new ArrayList<>();
         for (WeeklyClosingPochi snapshot : snapshots) {
             Integer pochiId = snapshot.getPochi().getId();
             for (LocalDate date = closing.getWeekStart(); !date.isAfter(closing.getWeekEnd()); date = date.plusDays(1)) {
-                if (!resolvedDays.contains(new PochiDay(pochiId, date))) {
+                PochiDay day = new PochiDay(pochiId, date);
+                List<PochiAssignment> dayAssignments = assignmentsByDay.getOrDefault(day, List.of());
+                UnresolvedPochiDayReason reason = null;
+                if (dayAssignments.isEmpty() && !statusDays.contains(day)) {
+                    reason = UnresolvedPochiDayReason.MISSING_ACTIVITY;
+                } else if (!dayAssignments.isEmpty() && !dayOffs.contains(day)
+                        && dayAssignments.stream().anyMatch(
+                                assignment -> !settledAssignmentIds.contains(assignment.getId()))) {
+                    reason = UnresolvedPochiDayReason.MISSING_SETTLEMENT;
+                }
+                if (reason != null) {
                     unresolvedDays.add(UnresolvedPochiDayResponse.builder()
                             .pochiId(pochiId)
                             .date(date)
+                            .reason(reason)
                             .build());
                 }
             }
@@ -365,12 +411,6 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
                 .totalDayCount(totalDayCount)
                 .complete(unresolvedDays.isEmpty())
                 .build();
-    }
-
-    private void addResolvedDays(Set<PochiDay> resolvedDays, List<PochiDayResolution> records) {
-        records.stream()
-                .map(record -> new PochiDay(record.getPochiId(), record.getResolvedDate()))
-                .forEach(resolvedDays::add);
     }
 
     private record PochiDay(Integer pochiId, LocalDate date) {

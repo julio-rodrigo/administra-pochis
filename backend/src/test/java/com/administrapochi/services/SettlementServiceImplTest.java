@@ -180,6 +180,41 @@ class SettlementServiceImplTest {
     }
 
     @Test
+    void createsZeroAcceptedSettlementWhenAdjustmentReasonIsProvided() {
+        PochiAssignment assignment = assignment(ASSIGNMENT_ID, DRIVER_ID, POCHI_ID, WORK_DATE, Shift.MORNING);
+        SettlementCreateRequest request = request(List.of(ASSIGNMENT_ID), "0.00", "No amount was accepted.");
+        when(assignmentRepository.findAllById(request.getPochiAssignmentIds())).thenReturn(List.of(assignment));
+        when(settlementRepository.findSettledAssignmentIds(request.getPochiAssignmentIds())).thenReturn(Set.of());
+        when(settlementRuleService.resolveApplicableRule(POCHI_ID, 1, WORK_DATE)).thenReturn(rule("400.00"));
+        when(settlementRepository.saveAndFlush(any(Settlement.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(settlementMapper.toResponse(any(Settlement.class))).thenAnswer(invocation -> {
+            Settlement settlement = invocation.getArgument(0);
+            return SettlementResponse.builder()
+                    .acceptedAmount(settlement.getAcceptedAmount())
+                    .adjustmentReason(settlement.getAdjustmentReason())
+                    .build();
+        });
+
+        SettlementResponse result = service.create(request);
+
+        assertThat(result.getAcceptedAmount()).isEqualByComparingTo("0.00");
+        assertThat(result.getAdjustmentReason()).isEqualTo("No amount was accepted.");
+    }
+
+    @Test
+    void rejectsZeroAcceptedSettlementWithoutAdjustmentReason() {
+        PochiAssignment assignment = assignment(ASSIGNMENT_ID, DRIVER_ID, POCHI_ID, WORK_DATE, Shift.MORNING);
+        SettlementCreateRequest request = request(List.of(ASSIGNMENT_ID), "0.00", null);
+        when(assignmentRepository.findAllById(request.getPochiAssignmentIds())).thenReturn(List.of(assignment));
+        when(settlementRepository.findSettledAssignmentIds(request.getPochiAssignmentIds())).thenReturn(Set.of());
+        when(settlementRuleService.resolveApplicableRule(POCHI_ID, 1, WORK_DATE)).thenReturn(rule("400.00"));
+
+        assertThrows(InvalidSettlementException.class, () -> service.create(request));
+
+        verify(settlementRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void rejectsAlreadySettledAssignmentBeforeRuleResolution() {
         SettlementCreateRequest request = request(List.of(ASSIGNMENT_ID), "400.00", null);
         when(assignmentRepository.findAllById(request.getPochiAssignmentIds()))

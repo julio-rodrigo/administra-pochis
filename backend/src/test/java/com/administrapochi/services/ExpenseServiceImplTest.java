@@ -5,6 +5,7 @@ import com.administrapochi.exceptions.ExpenseConflictException;
 import com.administrapochi.exceptions.ExpenseTypeNotFoundException;
 import com.administrapochi.exceptions.InvalidExpenseException;
 import com.administrapochi.exceptions.PochiNotFoundException;
+import com.administrapochi.exceptions.WeeklyClosingConflictException;
 import com.administrapochi.models.dtos.expenses.CancelExpenseRequest;
 import com.administrapochi.models.dtos.expenses.CreateExpenseRequest;
 import com.administrapochi.models.dtos.expenses.ExpenseResponse;
@@ -38,6 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,6 +60,8 @@ class ExpenseServiceImplTest {
     private PochiRepository pochiRepository;
     @Mock
     private AuthenticatedUserProvider authenticatedUserProvider;
+    @Mock
+    private WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
     private ExpenseServiceImpl service;
 
     @BeforeEach
@@ -65,8 +70,14 @@ class ExpenseServiceImplTest {
                 expenseRepository,
                 expenseTypeRepository,
                 pochiRepository,
+                weeklyClosingMovementLockPolicy,
                 authenticatedUserProvider,
                 new ExpenseMapperImpl());
+        lenient().when(pochiRepository.findByIdForUpdate(any()))
+                .thenAnswer(invocation -> Optional.of(Pochi.builder()
+                        .id(invocation.getArgument(0))
+                        .active(true)
+                        .build()));
         org.mockito.Mockito.lenient().when(authenticatedUserProvider.getCurrentUser())
                 .thenReturn(User.builder().id(ACTOR_ID)
                         .role(com.administrapochi.models.enums.UserRole.ADMIN).build());
@@ -78,7 +89,7 @@ class ExpenseServiceImplTest {
         Pochi pochi = pochi();
         User user = User.builder().id(ACTOR_ID).name("Authenticated user").build();
         when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(type));
-        when(pochiRepository.findById(POCHI_ID)).thenReturn(Optional.of(pochi));
+        when(pochiRepository.findByIdForUpdate(POCHI_ID)).thenReturn(Optional.of(pochi));
         when(authenticatedUserProvider.getCurrentUser()).thenReturn(user);
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
         service.create(createRequest(POCHI_ID));
@@ -103,7 +114,7 @@ class ExpenseServiceImplTest {
     void enforcesRequiresPochiButAllowsOptionalPochiWhenTypeDoesNotRequireIt() {
         when(expenseTypeRepository.findById(TYPE_ID))
                 .thenReturn(Optional.of(expenseType(true)), Optional.of(expenseType(false)));
-        when(pochiRepository.findById(POCHI_ID)).thenReturn(Optional.of(pochi()));
+        when(pochiRepository.findByIdForUpdate(POCHI_ID)).thenReturn(Optional.of(pochi()));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
         assertThrows(InvalidExpenseException.class, () -> service.create(createRequest(null)));
 
@@ -127,6 +138,72 @@ class ExpenseServiceImplTest {
         ArgumentCaptor<Expense> captor = ArgumentCaptor.forClass(Expense.class);
         verify(expenseRepository).save(captor.capture());
         assertThat(captor.getValue().getPochi()).isNull();
+        verify(weeklyClosingMovementLockPolicy, never()).validateUnlocked(any(), any());
+    }
+
+    @Test
+    void rejectsExpenseCreationInClosedWeekBeforeSaving() {
+        CreateExpenseRequest request = createRequest(POCHI_ID);
+        when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(expenseType(true)));
+        doThrow(new WeeklyClosingConflictException("closed"))
+                .when(weeklyClosingMovementLockPolicy).validateUnlocked(POCHI_ID, request.getExpenseDate());
+
+        assertThrows(WeeklyClosingConflictException.class, () -> service.create(request));
+
+        verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void updateChecksOriginalAttributionBeforeMovingExpense() {
+        Expense expense = expenseForTest(ExpenseStatus.ACTIVE);
+        LocalDate originalDate = expense.getExpenseDate();
+        UpdateExpenseRequest request = updateRequest(10);
+        when(expenseRepository.findByIdForUpdate(EXPENSE_ID)).thenReturn(Optional.of(expense));
+        when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(expenseType(false)));
+        doThrow(new WeeklyClosingConflictException("closed"))
+                .when(weeklyClosingMovementLockPolicy).validateUnlocked(POCHI_ID, originalDate);
+
+        assertThrows(WeeklyClosingConflictException.class, () -> service.update(EXPENSE_ID, request));
+
+        assertThat(expense.getPochi().getId()).isEqualTo(POCHI_ID);
+        assertThat(expense.getExpenseDate()).isEqualTo(originalDate);
+        assertThat(expense.getAmount()).isEqualByComparingTo("50.00");
+        verify(weeklyClosingMovementLockPolicy, never()).validateUnlocked(10, request.getExpenseDate());
+        verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void updateRejectsMovingExpenseIntoClosedOwnerWeek() {
+        Expense expense = expenseForTest(ExpenseStatus.ACTIVE);
+        Integer targetPochiId = 10;
+        UpdateExpenseRequest request = updateRequest(targetPochiId);
+        when(expenseRepository.findByIdForUpdate(EXPENSE_ID)).thenReturn(Optional.of(expense));
+        when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(expenseType(false)));
+        lenient().doThrow(new WeeklyClosingConflictException("closed"))
+                .when(weeklyClosingMovementLockPolicy)
+                .validateUnlocked(targetPochiId, request.getExpenseDate());
+
+        assertThrows(WeeklyClosingConflictException.class, () -> service.update(EXPENSE_ID, request));
+
+        assertThat(expense.getPochi().getId()).isEqualTo(POCHI_ID);
+        assertThat(expense.getExpenseDate()).isNotEqualTo(request.getExpenseDate());
+        verify(expenseRepository, never()).save(any());
+    }
+
+    @Test
+    void cancellationRejectsHistoricalExpenseInClosedWeek() {
+        Expense expense = expenseForTest(ExpenseStatus.ACTIVE);
+        CancelExpenseRequest request = new CancelExpenseRequest();
+        request.setCancellationReason("Duplicate entry");
+        when(expenseRepository.findByIdForUpdate(EXPENSE_ID)).thenReturn(Optional.of(expense));
+        doThrow(new WeeklyClosingConflictException("closed"))
+                .when(weeklyClosingMovementLockPolicy)
+                .validateUnlocked(POCHI_ID, expense.getExpenseDate());
+
+        assertThrows(WeeklyClosingConflictException.class, () -> service.cancel(EXPENSE_ID, request));
+
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.ACTIVE);
+        verify(expenseRepository, never()).save(any());
     }
 
     @Test
@@ -139,7 +216,7 @@ class ExpenseServiceImplTest {
         when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.empty());
         assertThrows(ExpenseTypeNotFoundException.class, () -> service.create(createRequest(POCHI_ID)));
         when(expenseTypeRepository.findById(TYPE_ID)).thenReturn(Optional.of(expenseType(true)));
-        when(pochiRepository.findById(POCHI_ID)).thenReturn(Optional.empty());
+        when(pochiRepository.findByIdForUpdate(POCHI_ID)).thenReturn(Optional.empty());
         assertThrows(PochiNotFoundException.class, () -> service.create(createRequest(POCHI_ID)));
         verify(expenseRepository, never()).save(any());
     }

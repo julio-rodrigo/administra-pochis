@@ -9,7 +9,7 @@ public class WeeklyClosingIncompleteException extends RuntimeException {
     private final List<UnresolvedPochiDayResponse> unresolvedDays;
 
     public WeeklyClosingIncompleteException(List<UnresolvedPochiDayResponse> unresolvedDays) {
-        super("Weekly closing cannot be completed");
+        super("El cierre de la seman no puede ser completado");
         this.unresolvedDays = List.copyOf(unresolvedDays);
     }
 

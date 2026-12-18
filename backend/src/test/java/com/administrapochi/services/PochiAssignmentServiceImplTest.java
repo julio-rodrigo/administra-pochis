@@ -103,6 +103,8 @@ class PochiAssignmentServiceImplTest {
     void setUp() {
         lenient().when(driverRepository.findById(3)).thenReturn(Optional.of(driver()));
         lenient().when(pochiRepository.findById(82)).thenReturn(Optional.of(pochi()));
+        lenient().when(pochiRepository.findByIdForUpdate(82)).thenReturn(Optional.of(pochi()));
+        lenient().when(dailyStatusPolicy.lockPochi(82)).thenReturn(pochi());
         lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
     }
 
@@ -151,6 +153,7 @@ class PochiAssignmentServiceImplTest {
         PochiAssignmentCreateRequest request = createRequest(AssignmentShiftOption.AFTERNOON);
         request.setPochiId(83);
         when(pochiRepository.findById(83)).thenReturn(Optional.of(pochi));
+        when(dailyStatusPolicy.lockPochi(83)).thenReturn(pochi);
         lenient().when(assignmentRepository.existsByAssignmentDateAndDriverIdAndShift(DATE, 3, Shift.MORNING))
                 .thenReturn(true);
         when(assignmentMapper.toEntity(eq(request), eq(pochi), any(Driver.class), eq(Shift.AFTERNOON)))

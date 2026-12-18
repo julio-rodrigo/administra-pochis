@@ -21,6 +21,9 @@ public interface PochiDailyStatusRepository extends JpaRepository<PochiDailyStat
 
     Optional<PochiDailyStatus> findByPochiIdAndStatusDate(Integer pochiId, LocalDate statusDate);
 
+    List<PochiDailyStatus> findAllByPochi_IdInAndStatusDateBetween(
+            List<Integer> pochiIds, LocalDate startDate, LocalDate endDate);
+
     @Query("""
             SELECT dailyStatus.pochi.id AS pochiId,
                    dailyStatus.statusDate AS resolvedDate

@@ -31,6 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -40,6 +42,7 @@ public class ExpenseServiceImpl implements ExpenseService {
     private final ExpenseRepository expenseRepository;
     private final ExpenseTypeRepository expenseTypeRepository;
     private final PochiRepository pochiRepository;
+    private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
     private final AuthenticatedUserProvider authenticatedUserProvider;
     private final ExpenseMapper expenseMapper;
 
@@ -48,7 +51,12 @@ public class ExpenseServiceImpl implements ExpenseService {
     public ExpenseResponse create(CreateExpenseRequest request) {
         validateRequest(request.getExpenseTypeId(), request.getAmount(), request.getExpenseDate());
         ExpenseType expenseType = findExpenseType(request.getExpenseTypeId());
-        Pochi pochi = resolvePochi(expenseType, request.getPochiId());
+        validatePochiRequirement(expenseType, request.getPochiId());
+        Pochi pochi = lockPochis(null, request.getPochiId());
+        validatePochiIsActive(pochi);
+        if (pochi != null) {
+            weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getExpenseDate());
+        }
         User actor = authenticatedUserProvider.getCurrentUser();
         LocalDateTime now = LocalDateTime.now();
 
@@ -113,9 +121,17 @@ public class ExpenseServiceImpl implements ExpenseService {
         Expense expense = findExpenseForUpdate(id);
         validateExpenseIsActive(expense);
         validateRequest(request.getExpenseTypeId(), request.getAmount(), request.getExpenseDate());
-        // TODO: Apply financial closed-period validation when a reusable policy is introduced.
         ExpenseType expenseType = findExpenseType(request.getExpenseTypeId());
-        Pochi pochi = resolvePochi(expenseType, request.getPochiId());
+        validatePochiRequirement(expenseType, request.getPochiId());
+        Integer originalPochiId = expense.getPochi() == null ? null : expense.getPochi().getId();
+        Pochi pochi = lockPochis(originalPochiId, request.getPochiId());
+        validatePochiIsActive(pochi);
+        if (originalPochiId != null) {
+            weeklyClosingMovementLockPolicy.validateUnlocked(originalPochiId, expense.getExpenseDate());
+        }
+        if (pochi != null) {
+            weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getExpenseDate());
+        }
 
         expenseMapper.updateEntity(request, expense);
         expense.setExpenseType(expenseType);
@@ -134,7 +150,11 @@ public class ExpenseServiceImpl implements ExpenseService {
         }
         Expense expense = findExpenseForUpdate(id);
         validateExpenseIsActive(expense);
-        // TODO: Apply financial closed-period validation when a reusable policy is introduced.
+        Integer pochiId = expense.getPochi() == null ? null : expense.getPochi().getId();
+        lockPochis(pochiId, null);
+        if (pochiId != null) {
+            weeklyClosingMovementLockPolicy.validateUnlocked(pochiId, expense.getExpenseDate());
+        }
         User actor = authenticatedUserProvider.getCurrentUser();
         LocalDateTime now = LocalDateTime.now();
 
@@ -165,19 +185,39 @@ public class ExpenseServiceImpl implements ExpenseService {
         return expenseType;
     }
 
-    private Pochi resolvePochi(ExpenseType expenseType, Integer pochiId) {
+    private void validatePochiRequirement(ExpenseType expenseType, Integer pochiId) {
         if (Boolean.TRUE.equals(expenseType.getRequiresPochi()) && pochiId == null) {
             throw new InvalidExpenseException("pochiId is required for this Expense Type.");
         }
-        if (pochiId == null) {
-            return null;
+    }
+
+    private Pochi lockPochis(Integer sourcePochiId, Integer targetPochiId) {
+        Set<Integer> pochiIds = new HashSet<>();
+        if (sourcePochiId != null) {
+            pochiIds.add(sourcePochiId);
         }
-        Pochi pochi = pochiRepository.findById(pochiId)
-                .orElseThrow(() -> new PochiNotFoundException(pochiId));
+        if (targetPochiId != null) {
+            pochiIds.add(targetPochiId);
+        }
+
+        Pochi targetPochi = null;
+        for (Integer pochiId : pochiIds.stream().sorted().toList()) {
+            Pochi lockedPochi = pochiRepository.findByIdForUpdate(pochiId)
+                    .orElseThrow(() -> new PochiNotFoundException(pochiId));
+            if (pochiId.equals(targetPochiId)) {
+                targetPochi = lockedPochi;
+            }
+        }
+        return targetPochi;
+    }
+
+    private void validatePochiIsActive(Pochi pochi) {
+        if (pochi == null) {
+            return;
+        }
         if (!Boolean.TRUE.equals(pochi.getActive())) {
-            throw new PochiAssignmentPochiInactiveException(pochiId);
+            throw new PochiAssignmentPochiInactiveException(pochi.getId());
         }
-        return pochi;
     }
 
     private void validateRequest(Integer expenseTypeId, BigDecimal amount, LocalDate expenseDate) {

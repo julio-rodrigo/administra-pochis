@@ -10,18 +10,23 @@ import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingCommentUpdate
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingCreateRequest;
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingReopenRequest;
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingResponse;
+import com.administrapochi.models.dtos.weeklyclosings.UnresolvedPochiDayReason;
 import com.administrapochi.models.entities.Pochi;
+import com.administrapochi.models.entities.PochiAssignment;
+import com.administrapochi.models.entities.PochiDailyStatus;
 import com.administrapochi.models.entities.User;
 import com.administrapochi.models.entities.WeeklyClosing;
 import com.administrapochi.models.entities.WeeklyClosingPochi;
 import com.administrapochi.models.entities.WeeklyClosingReopen;
+import com.administrapochi.models.enums.PochiDailyStatusType;
+import com.administrapochi.models.enums.Shift;
 import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.enums.WeeklyClosingStatus;
 import com.administrapochi.models.mappers.WeeklyClosingMapper;
 import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
-import com.administrapochi.repositories.PochiDayResolution;
 import com.administrapochi.repositories.PochiRepository;
+import com.administrapochi.repositories.SettlementRepository;
 import com.administrapochi.repositories.UserRepository;
 import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import com.administrapochi.repositories.WeeklyClosingRepository;
@@ -38,6 +43,7 @@ import org.springframework.security.access.AccessDeniedException;
 import java.time.LocalDate;
 import java.time.DayOfWeek;
 import java.time.temporal.WeekFields;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -85,6 +91,9 @@ class WeeklyClosingServiceImplTest {
     private PochiDailyStatusRepository dailyStatusRepository;
 
     @Mock
+    private SettlementRepository settlementRepository;
+
+    @Mock
     private WeeklyClosingMapper mapper;
 
     @InjectMocks
@@ -98,7 +107,11 @@ class WeeklyClosingServiceImplTest {
         lenient().when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(
                 org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(List.of(WeeklyClosingPochi.builder().pochi(pochi).build()));
-        lenient().when(pochiRepository.findByIdForUpdate(20)).thenReturn(Optional.of(pochi));
+        lenient().when(pochiRepository.findByIdForUpdate(org.mockito.ArgumentMatchers.anyInt()))
+                .thenAnswer(invocation -> Optional.of(Pochi.builder()
+                        .id(invocation.getArgument(0))
+                        .owner(owner)
+                        .build()));
     }
 
     @Test
@@ -235,10 +248,12 @@ class WeeklyClosingServiceImplTest {
         when(weeklyClosingRepository.findDetailsById(31)).thenReturn(Optional.of(closing));
         when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(31))
                 .thenReturn(snapshots);
-        when(assignmentRepository.findResolvedPochiDays(List.of(10, 12), weekStart, weekEnd))
-                .thenReturn(List.of(resolution(10, weekStart)));
-        when(dailyStatusRepository.findResolvedPochiDays(List.of(10, 12), weekStart, weekEnd))
-                .thenReturn(List.of(resolution(10, weekStart), resolution(12, weekStart.plusDays(2))));
+        stubResolutionData(List.of(10, 12), weekStart, weekEnd,
+                List.of(assignment(100, 10, weekStart, Shift.MORNING)),
+                List.of(
+                        dailyStatus(10, weekStart, PochiDailyStatusType.DAY_OFF),
+                        dailyStatus(12, weekStart.plusDays(2), PochiDailyStatusType.UNION_REST)),
+                Set.of(100));
         when(mapper.toResponse(closing)).thenReturn(WeeklyClosingResponse.builder().id(31).build());
         when(weeklyClosingReopenRepository.findAllByWeeklyClosing_IdOrderByReopenedAtAscIdAsc(31))
                 .thenReturn(List.of());
@@ -260,8 +275,9 @@ class WeeklyClosingServiceImplTest {
                         "12:2026-11-16", "12:2026-11-17", "12:2026-11-19",
                         "12:2026-11-20", "12:2026-11-21", "12:2026-11-22"),
                         missingPochiDates));
-        verify(assignmentRepository).findResolvedPochiDays(List.of(10, 12), weekStart, weekEnd);
-        verify(dailyStatusRepository).findResolvedPochiDays(List.of(10, 12), weekStart, weekEnd);
+        verify(assignmentRepository).findAllByPochi_IdInAndAssignmentDateBetween(List.of(10, 12), weekStart, weekEnd);
+        verify(dailyStatusRepository).findAllByPochi_IdInAndStatusDateBetween(List.of(10, 12), weekStart, weekEnd);
+        verify(settlementRepository).findSettledAssignmentIds(Set.of(100));
     }
 
     @Test
@@ -316,12 +332,11 @@ class WeeklyClosingServiceImplTest {
                 .thenReturn(Optional.empty());
         when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(40))
                 .thenReturn(snapshots);
-        when(assignmentRepository.findResolvedPochiDays(List.of(10), weekStart, weekStart.plusDays(6)))
-                .thenReturn(java.util.stream.IntStream.range(0, 7)
-                        .mapToObj(day -> resolution(10, weekStart.plusDays(day)))
-                        .toList());
-        when(dailyStatusRepository.findResolvedPochiDays(List.of(10), weekStart, weekStart.plusDays(6)))
-                .thenReturn(List.of());
+        List<PochiAssignment> assignments = java.util.stream.IntStream.range(0, 7)
+                .mapToObj(day -> assignment(100 + day, 10, weekStart.plusDays(day), Shift.MORNING))
+                .toList();
+        stubResolutionData(List.of(10), weekStart, weekStart.plusDays(6), assignments, List.of(),
+                Set.of(100, 101, 102, 103, 104, 105, 106));
         when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
         when(mapper.toResponse(closing)).thenReturn(WeeklyClosingResponse.builder().id(40).build());
         when(weeklyClosingRepository.save(closing)).thenReturn(closing);
@@ -389,10 +404,10 @@ class WeeklyClosingServiceImplTest {
                 .thenReturn(Optional.empty());
         when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(43))
                 .thenReturn(snapshots);
-        when(assignmentRepository.findResolvedPochiDays(List.of(10, 12), weekStart, weekStart.plusDays(6)))
-                .thenReturn(List.of(resolution(10, weekStart)));
-        when(dailyStatusRepository.findResolvedPochiDays(List.of(10, 12), weekStart, weekStart.plusDays(6)))
-                .thenReturn(List.of(resolution(12, weekStart.plusDays(1))));
+        stubResolutionData(List.of(10, 12), weekStart, weekStart.plusDays(6),
+                List.of(assignment(100, 10, weekStart, Shift.MORNING)),
+                List.of(dailyStatus(12, weekStart.plusDays(1), PochiDailyStatusType.DAY_OFF)),
+                Set.of(100));
         when(mapper.toResponse(closing)).thenReturn(WeeklyClosingResponse.builder().id(43).build());
 
         WeeklyClosingIncompleteException exception = assertThrows(
@@ -409,8 +424,159 @@ class WeeklyClosingServiceImplTest {
                 exception.getUnresolvedDays().stream()
                         .map(day -> day.getPochiId() + ":" + day.getDate())
                         .collect(Collectors.toSet()));
+        assertEquals(WeeklyClosingStatus.OPEN, closing.getStatus());
+        assertEquals(UnresolvedPochiDayReason.MISSING_ACTIVITY,
+                exception.getUnresolvedDays().getFirst().getReason());
         verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
         verifyNoInteractions(userRepository);
+    }
+
+    @Test
+    void closeByAdminRejectsAssignmentWithoutSettlementAndKeepsClosingOpen() {
+        LocalDate weekStart = pastWeekStart();
+        PochiAssignment assignment = assignment(300, 10, weekStart, Shift.MORNING);
+        WeeklyClosing closing = prepareAdminClose(
+                70, weekStart, List.of(10), List.of(assignment),
+                statusesExcept(10, weekStart, Set.of(weekStart), PochiDailyStatusType.UNION_REST),
+                Set.of());
+
+        WeeklyClosingIncompleteException exception = assertThrows(
+                WeeklyClosingIncompleteException.class, () -> weeklyClosingService.closeByAdmin(70));
+
+        assertAll(
+                () -> assertEquals(WeeklyClosingStatus.OPEN, closing.getStatus()),
+                () -> assertEquals(1, exception.getUnresolvedDays().size()),
+                () -> assertEquals(10, exception.getUnresolvedDays().getFirst().getPochiId()),
+                () -> assertEquals(weekStart, exception.getUnresolvedDays().getFirst().getDate()),
+                () -> assertEquals(UnresolvedPochiDayReason.MISSING_SETTLEMENT,
+                        exception.getUnresolvedDays().getFirst().getReason()));
+        verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void closeByAdminAcceptsTwoAssignmentsCoveredByOneSettlement() {
+        LocalDate weekStart = pastWeekStart();
+        List<PochiAssignment> assignments = List.of(
+                assignment(301, 10, weekStart, Shift.MORNING),
+                assignment(302, 10, weekStart, Shift.AFTERNOON));
+        WeeklyClosing closing = prepareAdminClose(
+                71, weekStart, List.of(10), assignments,
+                statusesExcept(10, weekStart, Set.of(weekStart), PochiDailyStatusType.UNION_REST),
+                Set.of(301, 302));
+
+        WeeklyClosingResponse response = weeklyClosingService.closeByAdmin(71);
+
+        assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus());
+        assertEquals(Boolean.TRUE, response.getComplete());
+        verify(settlementRepository).findSettledAssignmentIds(Set.of(301, 302));
+    }
+
+    @Test
+    void closeByAdminRejectsPartiallySettledTwoAssignmentDay() {
+        LocalDate weekStart = pastWeekStart();
+        List<PochiAssignment> assignments = List.of(
+                assignment(303, 10, weekStart, Shift.MORNING),
+                assignment(304, 10, weekStart, Shift.AFTERNOON));
+        WeeklyClosing closing = prepareAdminClose(
+                72, weekStart, List.of(10), assignments,
+                statusesExcept(10, weekStart, Set.of(weekStart), PochiDailyStatusType.UNION_REST),
+                Set.of(303));
+
+        WeeklyClosingIncompleteException exception = assertThrows(
+                WeeklyClosingIncompleteException.class, () -> weeklyClosingService.closeByAdmin(72));
+
+        assertEquals(WeeklyClosingStatus.OPEN, closing.getStatus());
+        assertEquals(UnresolvedPochiDayReason.MISSING_SETTLEMENT,
+                exception.getUnresolvedDays().getFirst().getReason());
+        assertEquals(weekStart, exception.getUnresolvedDays().getFirst().getDate());
+        verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void closeByAdminAllowsDayOffWithAssignmentWithoutSettlement() {
+        LocalDate weekStart = pastWeekStart();
+        WeeklyClosing closing = prepareAdminClose(
+                73, weekStart, List.of(10),
+                List.of(assignment(305, 10, weekStart, Shift.MORNING)),
+                withDayOff(10, weekStart, statusesExcept(
+                        10, weekStart, Set.of(weekStart), PochiDailyStatusType.UNION_REST)),
+                Set.of());
+
+        WeeklyClosingResponse response = weeklyClosingService.closeByAdmin(73);
+
+        assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus());
+        assertEquals(Boolean.TRUE, response.getComplete());
+    }
+
+    @Test
+    void closeByAdminAllowsDayOffWithoutAssignment() {
+        LocalDate weekStart = pastWeekStart();
+        WeeklyClosing closing = prepareAdminClose(
+                74, weekStart, List.of(10), List.of(),
+                withDayOff(10, weekStart, statusesExcept(
+                        10, weekStart, Set.of(weekStart), PochiDailyStatusType.UNION_REST)),
+                Set.of());
+
+        WeeklyClosingResponse response = weeklyClosingService.closeByAdmin(74);
+
+        assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus());
+        assertEquals(Boolean.TRUE, response.getComplete());
+        verifyNoInteractions(settlementRepository);
+    }
+
+    @Test
+    void closeByAdminAllowsUnionRestAndNotWorkedWithoutAssignments() {
+        LocalDate weekStart = pastWeekStart();
+        List<PochiDailyStatus> statuses = new ArrayList<>();
+        for (int day = 0; day < 7; day++) {
+            statuses.add(dailyStatus(10, weekStart.plusDays(day),
+                    day % 2 == 0 ? PochiDailyStatusType.UNION_REST : PochiDailyStatusType.NOT_WORKED));
+        }
+        WeeklyClosing closing = prepareAdminClose(75, weekStart, List.of(10), List.of(), statuses, Set.of());
+
+        WeeklyClosingResponse response = weeklyClosingService.closeByAdmin(75);
+
+        assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus());
+        assertEquals(Boolean.TRUE, response.getComplete());
+        verifyNoInteractions(settlementRepository);
+    }
+
+    @Test
+    void closeByAdminReportsMissingActivityAndDoesNotChangeStatus() {
+        LocalDate weekStart = pastWeekStart();
+        WeeklyClosing closing = prepareAdminClose(76, weekStart, List.of(10), List.of(), List.of(), Set.of());
+
+        WeeklyClosingIncompleteException exception = assertThrows(
+                WeeklyClosingIncompleteException.class, () -> weeklyClosingService.closeByAdmin(76));
+
+        assertAll(
+                () -> assertEquals(WeeklyClosingStatus.OPEN, closing.getStatus()),
+                () -> assertEquals(7, exception.getUnresolvedDays().size()),
+                () -> assertEquals(10, exception.getUnresolvedDays().getFirst().getPochiId()),
+                () -> assertEquals(weekStart, exception.getUnresolvedDays().getFirst().getDate()),
+                () -> assertEquals(UnresolvedPochiDayReason.MISSING_ACTIVITY,
+                        exception.getUnresolvedDays().getFirst().getReason()));
+        verify(weeklyClosingRepository, never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void closeByAdminScopesAssignmentValidationToClosingPochiSnapshots() {
+        LocalDate weekStart = pastWeekStart();
+        List<PochiAssignment> ownerAAssignments = java.util.stream.IntStream.range(0, 7)
+                .mapToObj(day -> assignment(400 + day, 10, weekStart.plusDays(day), Shift.MORNING))
+                .toList();
+        WeeklyClosing closing = prepareAdminClose(
+                77, weekStart, List.of(10), ownerAAssignments, List.of(),
+                Set.of(400, 401, 402, 403, 404, 405, 406));
+
+        weeklyClosingService.closeByAdmin(77);
+
+        verify(assignmentRepository).findAllByPochi_IdInAndAssignmentDateBetween(
+                List.of(10), weekStart, weekStart.plusDays(6));
+        verify(dailyStatusRepository).findAllByPochi_IdInAndStatusDateBetween(
+                List.of(10), weekStart, weekStart.plusDays(6));
+        verify(settlementRepository).findSettledAssignmentIds(Set.of(400, 401, 402, 403, 404, 405, 406));
+        assertEquals(WeeklyClosingStatus.ADMIN_CLOSED, closing.getStatus());
     }
 
     @Test
@@ -470,12 +636,11 @@ class WeeklyClosingServiceImplTest {
         when(weeklyClosingRepository.save(closing)).thenReturn(closing);
         when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(55))
                 .thenReturn(snapshots);
-        when(assignmentRepository.findResolvedPochiDays(List.of(20), weekStart, weekStart.plusDays(6)))
-                .thenReturn(java.util.stream.IntStream.range(0, 7)
-                        .mapToObj(day -> resolution(20, weekStart.plusDays(day)))
-                        .toList());
-        when(dailyStatusRepository.findResolvedPochiDays(List.of(20), weekStart, weekStart.plusDays(6)))
-                .thenReturn(List.of());
+        List<PochiAssignment> assignments = java.util.stream.IntStream.range(0, 7)
+                .mapToObj(day -> assignment(200 + day, 20, weekStart.plusDays(day), Shift.MORNING))
+                .toList();
+        stubResolutionData(List.of(20), weekStart, weekStart.plusDays(6), assignments, List.of(),
+                Set.of(200, 201, 202, 203, 204, 205, 206));
         when(weeklyClosingReopenRepository.findAllByWeeklyClosing_IdOrderByReopenedAtAscIdAsc(55))
                 .thenReturn(List.of());
         when(mapper.toResponse(closing)).thenReturn(WeeklyClosingResponse.builder()
@@ -790,18 +955,89 @@ class WeeklyClosingServiceImplTest {
                 assignmentRepository, dailyStatusRepository, mapper);
     }
 
-    private PochiDayResolution resolution(Integer pochiId, LocalDate date) {
-        return new PochiDayResolution() {
-            @Override
-            public Integer getPochiId() {
-                return pochiId;
-            }
+    private WeeklyClosing prepareAdminClose(
+            Integer id,
+            LocalDate weekStart,
+            List<Integer> pochiIds,
+            List<PochiAssignment> assignments,
+            List<PochiDailyStatus> dailyStatuses,
+            Set<Integer> settledAssignmentIds) {
+        WeeklyClosing closing = openClosing(id, 3, weekStart);
+        List<WeeklyClosingPochi> snapshots = pochiIds.stream()
+                .map(pochiId -> WeeklyClosingPochi.builder()
+                        .pochi(Pochi.builder().id(pochiId).build())
+                        .build())
+                .toList();
+        when(weeklyClosingRepository.findDetailsByIdForUpdate(id)).thenReturn(Optional.of(closing));
+        when(weeklyClosingRepository
+                .findFirstByOwner_IdAndWeekStartBeforeAndStatusOrderByWeekStartAscIdAsc(
+                        3, weekStart, WeeklyClosingStatus.OPEN))
+                .thenReturn(Optional.empty());
+        when(weeklyClosingPochiRepository.findAllByWeeklyClosing_IdOrderByPochi_IdAsc(id))
+                .thenReturn(snapshots);
+        stubResolutionData(pochiIds, weekStart, weekStart.plusDays(6),
+                assignments, dailyStatuses, settledAssignmentIds);
+        User actor = User.builder().id(37).role(UserRole.ADMIN).build();
+        lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
+        when(mapper.toResponse(closing)).thenReturn(WeeklyClosingResponse.builder().id(id).build());
+        lenient().when(weeklyClosingRepository.save(closing)).thenReturn(closing);
+        return closing;
+    }
 
-            @Override
-            public LocalDate getResolvedDate() {
-                return date;
-            }
-        };
+    private void stubResolutionData(
+            List<Integer> pochiIds,
+            LocalDate weekStart,
+            LocalDate weekEnd,
+            List<PochiAssignment> assignments,
+            List<PochiDailyStatus> dailyStatuses,
+            Set<Integer> settledAssignmentIds) {
+        when(assignmentRepository.findAllByPochi_IdInAndAssignmentDateBetween(
+                pochiIds, weekStart, weekEnd)).thenReturn(assignments);
+        when(dailyStatusRepository.findAllByPochi_IdInAndStatusDateBetween(
+                pochiIds, weekStart, weekEnd)).thenReturn(dailyStatuses);
+        if (!assignments.isEmpty()) {
+            Set<Integer> assignmentIds = assignments.stream()
+                    .map(PochiAssignment::getId)
+                    .collect(Collectors.toSet());
+            when(settlementRepository.findSettledAssignmentIds(assignmentIds))
+                    .thenReturn(settledAssignmentIds);
+        }
+    }
+
+    private List<PochiDailyStatus> statusesExcept(
+            Integer pochiId,
+            LocalDate weekStart,
+            Set<LocalDate> excludedDates,
+            PochiDailyStatusType status) {
+        return java.util.stream.IntStream.range(0, 7)
+                .mapToObj(weekStart::plusDays)
+                .filter(date -> !excludedDates.contains(date))
+                .map(date -> dailyStatus(pochiId, date, status))
+                .toList();
+    }
+
+    private List<PochiDailyStatus> withDayOff(
+            Integer pochiId, LocalDate date, List<PochiDailyStatus> dailyStatuses) {
+        List<PochiDailyStatus> statuses = new ArrayList<>(dailyStatuses);
+        statuses.add(dailyStatus(pochiId, date, PochiDailyStatusType.DAY_OFF));
+        return statuses;
+    }
+
+    private PochiAssignment assignment(Integer id, Integer pochiId, LocalDate date, Shift shift) {
+        return PochiAssignment.builder()
+                .id(id)
+                .pochi(Pochi.builder().id(pochiId).build())
+                .assignmentDate(date)
+                .shift(shift)
+                .build();
+    }
+
+    private PochiDailyStatus dailyStatus(Integer pochiId, LocalDate date, PochiDailyStatusType status) {
+        return PochiDailyStatus.builder()
+                .pochi(Pochi.builder().id(pochiId).build())
+                .statusDate(date)
+                .status(status)
+                .build();
     }
 
     private WeeklyClosing openClosing(Integer id, Integer ownerId, LocalDate weekStart) {

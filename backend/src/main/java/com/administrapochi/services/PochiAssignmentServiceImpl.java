@@ -70,8 +70,11 @@ public class PochiAssignmentServiceImpl implements PochiAssignmentService {
         validatePeriodIsOpen(request.getAssignmentDate());
         Driver driver = findActiveDriver(request.getDriverId());
         Pochi pochi = findActivePochi(request.getPochiId());
+        pochi = dailyStatusPolicy.lockPochi(pochi.getId());
+        if (!Boolean.TRUE.equals(pochi.getActive())) {
+            throw new PochiAssignmentPochiInactiveException(pochi.getId());
+        }
         weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getAssignmentDate());
-        dailyStatusPolicy.lockPochi(pochi.getId());
         dailyStatusPolicy.validateAssignmentAllowed(pochi.getId(), request.getAssignmentDate());
         if (administrationChargeRepository.existsByPochiIdAndChargeDate(
                 pochi.getId(), request.getAssignmentDate())) {

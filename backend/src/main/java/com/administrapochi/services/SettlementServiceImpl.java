@@ -163,6 +163,7 @@ public class SettlementServiceImpl implements SettlementService {
     @Transactional
     public SettlementResponse update(Integer id, SettlementUpdateRequest request) {
         Settlement settlement = findSettlement(id);
+        dailyStatusPolicy.lockPochi(settlement.getPochi().getId());
         weeklyClosingMovementLockPolicy.validateUnlocked(settlement.getPochi().getId(), settlement.getWorkDate());
         validateNotCharged(settlement);
         validateRequestAmounts(request.getAcceptedAmount());
@@ -178,6 +179,7 @@ public class SettlementServiceImpl implements SettlementService {
     @Transactional
     public void delete(Integer id) {
         Settlement settlement = findSettlement(id);
+        dailyStatusPolicy.lockPochi(settlement.getPochi().getId());
         weeklyClosingMovementLockPolicy.validateUnlocked(settlement.getPochi().getId(), settlement.getWorkDate());
         validateNotCharged(settlement);
         settlementRepository.delete(settlement);

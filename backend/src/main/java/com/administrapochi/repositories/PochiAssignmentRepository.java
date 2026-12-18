@@ -31,6 +31,9 @@ public interface PochiAssignmentRepository extends
     boolean existsByAssignmentDateAndDriverIdAndShiftAndIdNot(
             LocalDate assignmentDate, Integer driverId, Shift shift, Integer id);
 
+    List<PochiAssignment> findAllByPochi_IdInAndAssignmentDateBetween(
+            List<Integer> pochiIds, LocalDate startDate, LocalDate endDate);
+
     @Query("""
             SELECT assignment FROM PochiAssignment assignment
             JOIN FETCH assignment.pochi

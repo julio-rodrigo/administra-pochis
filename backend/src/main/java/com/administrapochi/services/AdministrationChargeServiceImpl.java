@@ -65,8 +65,8 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
 
         Pochi pochi = pochiRepository.findById(request.getPochiId())
                 .orElseThrow(() -> new PochiNotFoundException(request.getPochiId()));
+        pochi = dailyStatusPolicy.lockPochi(pochi.getId());
         weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getChargeDate());
-        dailyStatusPolicy.lockPochi(pochi.getId());
         dailyStatusPolicy.validateFinancialOperationAllowed(
                 pochi.getId(), request.getChargeDate(), "An Administration Charge");
         List<PochiAssignment> assignments =

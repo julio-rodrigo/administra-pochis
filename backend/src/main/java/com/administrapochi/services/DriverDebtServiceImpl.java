@@ -13,6 +13,7 @@ import com.administrapochi.models.dtos.driverdebts.DriverDebtPaymentResponse;
 import com.administrapochi.models.dtos.driverdebts.DriverDebtResponse;
 import com.administrapochi.models.entities.DriverDebt;
 import com.administrapochi.models.entities.DriverDebtPayment;
+import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.enums.DriverDebtStatus;
 import com.administrapochi.models.mappers.DriverDebtMapper;
 import com.administrapochi.models.mappers.DriverDebtPaymentMapper;
@@ -45,6 +46,8 @@ public class DriverDebtServiceImpl implements DriverDebtService {
     private final SettlementRepository settlementRepository;
     private final DriverDebtMapper driverDebtMapper;
     private final DriverDebtPaymentMapper paymentMapper;
+    private final PochiDailyStatusPolicy dailyStatusPolicy;
+    private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
     private final AuthenticatedUserProvider authenticatedUserProvider;
 
     @Override
@@ -57,6 +60,10 @@ public class DriverDebtServiceImpl implements DriverDebtService {
                 ? null
                 : settlementRepository.findById(request.getSettlementId())
                         .orElseThrow(() -> new SettlementNotFoundException(request.getSettlementId()));
+        if (settlement != null) {
+            Pochi pochi = dailyStatusPolicy.lockPochi(settlement.getPochi().getId());
+            weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getDebtDate());
+        }
 
         DriverDebt debt = DriverDebt.builder()
                 .driver(driver)
@@ -122,6 +129,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
         validatePaymentRequest(request);
         DriverDebt debt = driverDebtRepository.findByIdForUpdate(debtId)
                 .orElseThrow(() -> new DriverDebtNotFoundException(debtId));
+        validateDebtMovementUnlocked(debt, request.getPaymentDate());
 
         if (debt.getStatus() == DriverDebtStatus.PAID) {
             throw new DriverDebtConflictException("Debt is already fully paid.");
@@ -173,6 +181,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
         }
         DriverDebt debt = driverDebtRepository.findByIdForUpdate(debtId)
                 .orElseThrow(() -> new DriverDebtNotFoundException(debtId));
+        validateDebtMovementUnlocked(debt, debt.getDebtDate());
         if (paymentRepository.existsByDriverDebtId(debtId)
                 || paidAmount(debtId).compareTo(ZERO) != 0) {
             throw new DriverDebtConflictException(
@@ -209,6 +218,14 @@ public class DriverDebtServiceImpl implements DriverDebtService {
 
     private DriverDebtResponse toResponse(DriverDebt debt, BigDecimal paidAmount) {
         return driverDebtMapper.toResponse(debt, paidAmount);
+    }
+
+    private void validateDebtMovementUnlocked(DriverDebt debt, LocalDate affectedDate) {
+        if (debt.getSettlement() == null) {
+            return;
+        }
+        Pochi pochi = dailyStatusPolicy.lockPochi(debt.getSettlement().getPochi().getId());
+        weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), affectedDate);
     }
 
     private void validateDebtRequest(DriverDebtCreateRequest request) {

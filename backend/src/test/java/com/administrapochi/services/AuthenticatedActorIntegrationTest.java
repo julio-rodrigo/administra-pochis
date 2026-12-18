@@ -35,9 +35,12 @@ class AuthenticatedActorIntegrationTest {
     private final UserRepository users = mock(UserRepository.class);
     private final ExpenseRepository expenses = mock(ExpenseRepository.class);
     private final ExpenseTypeRepository types = mock(ExpenseTypeRepository.class);
+    private final PochiRepository pochis = mock(PochiRepository.class);
+    private final WeeklyClosingMovementLockPolicy weeklyClosingLock =
+            mock(WeeklyClosingMovementLockPolicy.class);
     private final AuthenticatedUserProvider provider = new AuthenticatedUserProvider(users);
     private final ExpenseServiceImpl service = new ExpenseServiceImpl(
-            expenses, types, mock(PochiRepository.class), provider, new ExpenseMapperImpl());
+            expenses, types, pochis, weeklyClosingLock, provider, new ExpenseMapperImpl());
 
     @AfterEach
     void clearContext() {
