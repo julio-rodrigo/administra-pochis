@@ -1,98 +1,43 @@
 # AdministraPochi: contexto general de continuidad
 
 **Actualizado:** 2026-12-18  
-**Propósito:** documento único para continuar el desarrollo frontend sin repetir investigaciones ni confundir diseño, implementación y validación.
+**Propósito:** contexto único de continuidad. Distinguir decisiones, implementación, validación y pendientes.
 
-## 1. Proyecto y arquitectura
+## 1. Arquitectura y metodología
+AdministraPochi es una PWA responsive de operaciones de Pochis, conductores y finanzas. Usar **Pochi/pochi**, nunca Vehicle/vehicle. Frontend: React 19, TypeScript, Vite, React Router, TanStack Query, Axios, React Hook Form, Zod, Tailwind CSS 4, shadcn/ui, Vitest/Testing Library. Backend: Spring Boot y PostgreSQL. Seguridad: sesión con cookies, CSRF y roles ADMIN/OWNER. Diseño naranja, tablas escritorio/tarjetas móvil.
 
-AdministraPochi es una PWA responsive para administrar Pochis, conductores y operaciones financieras. Usar siempre **Pochi/pochi**, nunca Vehicle/vehicle, en dominio, entidades, base de datos y documentación.
-
-- Frontend: React 19, TypeScript, Vite, React Router, TanStack Query, Axios, React Hook Form, Zod, Tailwind CSS 4, shadcn/ui (Base UI, Nova), Lucide, Sonner, vite-plugin-pwa, ESLint y Vitest/Testing Library.
-- Backend: Spring Boot y PostgreSQL.
-- Seguridad: sesión HTTP con cookies, CSRF, remember-me y roles ADMIN/OWNER. El backend decide permisos y alcance de datos; verificar por módulo.
-- Frontend organizado por features (api, components, hooks, pages, schemas, types, utils), rutas protegidas, shell compartido y componentes UI reutilizables.
-- Identidad visual naranja, diseño responsive, tablas en escritorio y tarjetas en móvil, formularios con validaciones y confirmaciones.
+Metodología: análisis de requerimientos → inspección backend solo lectura → inspección frontend enfocada → decisiones y diseño con aprobación de Julio → manifiesto → implementación → pruebas y validación. No inventar contratos ni reglas financieras. No Flyway, dependencias, infraestructura ni refactor ajeno sin aprobación. Backend vigente es autoridad. Preservar cambios existentes y no repetir inspecciones generales.
 
 ## 2. Estado de incrementos
+- **01–08:** cerrados; incluyen Foundation, Authentication, App Shell, Pochis, Drivers, Assignments, Settlements y Settlement Rules.
+- **09 Weekly Closing:** implementado, validación funcional parcial satisfactoria; cierre técnico/formal pendiente. Cierre por OWNER + semana ISO; `ADMIN_CLOSED`/`OWNER_CLOSED` protegen movimientos. Reopen permite ajustes posteriores.
+- **10 Pochi Daily Status:** implementado y aceptado funcionalmente; pendientes técnicos documentados. `DAY_OFF` verde puede coexistir con asignaciones y no requiere liquidación; `UNION_REST` naranja y `NOT_WORKED` gris son incompatibles con asignaciones. ADMIN decide.
+- **11 Debts & Debt Payments:** backend y frontend implementados según reportes de Copilot; Julio reportó pruebas satisfactorias y confirmó que los ajustes de UX funcionan. **No declarar cierre técnico total:** PostgreSQL/concurrencia real pendiente. Backend reportó 514 pruebas, 0 fallos, 8 omitidas, 9 focalizadas adicionales y Maven correcto (H2/mocks). No se verificó PostgreSQL real. `FINANCIAL_BUSINESS_ZONE` requiere configuración válida; de lo contrario cancelación responde 503.
+- **12 Administrative Charges & Administrative Rules:** **seleccionado como siguiente incremento**, análisis pendiente. Unificar cobros y reglas en un mismo incremento, sujeto a inspección y diseño del alcance real.
+- **Reports Management:** **pospuesto hasta el final** porque depende de múltiples módulos financieros y operativos. No asignar todavía número definitivo.
 
-| N.º | Módulo | Estado |
-|---|---|---|
-| 01 | Frontend Foundation | Cerrado |
-| 02 | Authentication | Cerrado |
-| 03 | App Shell & Navigation | Cerrado |
-| 04 | Pochis Management | Cerrado |
-| 05 | Drivers Management | Cerrado |
-| 06 | Pochi Assignments Management | Cerrado y validado por Julio |
-| 07 | Settlements Management | Cerrado y validado funcionalmente |
-| 08 | Settlement Rules Management | Cerrado y validado funcionalmente |
-| 09 | Weekly Closing Management | Implementado; validación funcional parcial satisfactoria; cierre formal pendiente |
-| 10 | Pochi Daily Status Management | Implementado y aceptado funcionalmente por Julio; cierre funcional acordado, con pendientes técnicos documentados |
-| 11 | Debts Management | **Seleccionado; análisis pendiente** |
+## 3. Reglas y resultados del Incremento 11
+- Una deuda tiene conductor y OWNER histórico obligatorios; `settlementId` opcional. ADMIN crea manualmente; si una liquidación tiene `acceptedAmount < expectedAmount`, UI puede sugerir deuda editable sin crearla automáticamente.
+- Si hay liquidación, validar coincidencia de conductor y coherencia de OWNER. El OWNER de deuda permanece inmutable aunque cambie propietario de Pochi.
+- Pagos parciales/totales se registran en `paymentDate` y permanecen como ingresos incluso si la deuda se cancela después.
+- ADMIN puede cancelar `PENDING` y `PARTIALLY_PAID` con motivo, nunca `PAID`/`CANCELLED`; no borrar pagos ni permitir nuevos pagos tras cancelar.
+- `remainingAmount` es saldo matemático; `collectibleAmount` es cero cuando `CANCELLED`. OWNER solo consulta sus deudas y pagos; ADMIN administra.
+- Alta de deuda en `debtDate`, pago en `paymentDate` y cancelación en fecha efectiva: no registrar movimientos de semanas cerradas; usar Reopen. Los reportes incluyen pagos históricos de deudas canceladas y movimientos independientes sin Pochi, sin duplicar ingresos.
+- Julio confirmó que no había deudas preexistentes y ejecutó correctamente SQL que agregó `driver_debts.owner_id NOT NULL`, FK a `users(id)` e índice. El SQL versionado quedó pendiente de sincronizar; no ejecutar nuevamente la alteración.
+- Rutas existentes `/api/driver-debts` (GET/POST), `/{id}` (GET), `/{id}/payments` (GET/POST), `/{id}/cancel` (PATCH). Creación requiere `ownerId`; respuesta contiene `ownerId` y `collectibleAmount`. Reportes incluyen `independentDebts` e `independentDebtPayments` según reporte de implementación.
+- UX: nombre del OWNER en lugar de solo `#id` y navegación a detalle al hacer clic en toda la fila de Deudas. Mismo patrón aplicado al listado de Weekly Closing; usar ID único del cierre, no número de semana. Julio confirmó cambios funcionando.
+- Convención UX: fila clicable cuando detalle es acción principal; en tablas con Editar/Eliminar/Ver u otros controles directos, conservar acciones independientes y evitar navegación accidental.
+- Documentos históricos: `11-deb-management-backend-inspection.md`, `11-debts-management-frontend-inspection.md`, `11-debts-management-backend-adjustments-analysis.md`, `11-debts-management-backend-implementation-manifest.md`, `11-debts-management-frontend-implementation-manifest.md`, `administrapochi_schema_v2.sql`. Inspecciones anteriores no sustituyen código vigente.
 
-**Orden tentativo posterior:** Debt Payments Management; Administrative Charges / Administrative Rules; Reports Management. No dar por aprobados los alcances ni números de esos incrementos.
+## 4. Otras decisiones estables
+- Assignments: asignación histórica por fecha/turno; FULL_DAY crea MORNING y AFTERNOON, no turno persistente.
+- Settlements: ADMIN administra, OWNER consulta; diferencias requieren motivo y no generan deuda automáticamente. Backend valida unicidad/concurrencia.
+- Settlement Rules: reglas generales o por Pochi, vigencias inclusivas y shiftCount 1/2; sin DELETE. Pendiente no bloqueante de cierre de vigencia pasada.
+- Weekly Closing: solo Pochis del OWNER del snapshot; `MISSING_ACTIVITY` y `MISSING_SETTLEMENT` indican pendientes. DAY_OFF resuelve día completo sin liquidación aun con asignación; UNION_REST/NOT_WORKED resuelven sin asignación.
+- Daily Status: listado y CRUD, navegación desde días pendientes de cierre, filtros en URL y permisos por rol. El cierre funcional no significa validación técnica total.
 
-## 3. Decisiones estables y lecciones por módulo
+## 5. Nuevo objetivo: Incremento 12
+**Administrative Charges & Administrative Rules Management.** Se propone un único incremento porque cobros y reglas están relacionados. Primero revisar requerimientos y realizar inspección enfocada, solo lectura, del backend: entidades, endpoints, DTOs, reglas de cálculo, vigencias, asociación a Pochis/liquidaciones/OWNER, permisos, cancelación, cierres semanales, reportes y pruebas. Después inspección frontend acotada y diseño con Julio. **No implementar ni generar manifiesto de implementación todavía.** No asumir que las reglas administrativas se comportan como Settlement Rules.
 
-### Assignments (06)
-- Asignación = trabajo histórico por fecha y turno, no posesión permanente del Pochi.
-- FULL_DAY en creación genera dos registros MORNING/AFTERNOON, no un turno persistido ni editable.
-- Listado paginado y filtrado por servidor; registros independientes. ADMIN administra; OWNER consulta según alcance.
-- Preservar registros históricos aunque cambie el estado actual de Pochi/conductor.
-
-### Settlements (07)
-- ADMIN administra; OWNER consulta según alcance.
-- Las asignaciones elegibles se determinan a partir de asignaciones y liquidaciones existentes; considerar paginación y evitar seleccionar turnos ya liquidados. Backend valida unicidad y concurrencia.
-- `GET /api/settlement-rules/resolve` (ADMIN) permite previsualizar regla aplicable por pochiId opcional, shiftCount 1/2 y date. El backend recalcula el importe esperado al crear; la vista previa no es autoritativa.
-- Importe aceptado inicia con el esperado; diferencias requieren motivo. **La diferencia no genera deuda automáticamente.**
-- Se planteó una mejora de selector contextual de conductores; el contexto histórico no confirmó su cierre en ese momento. Revisar el repositorio vigente solo si afecta una tarea nueva.
-
-### Settlement Rules (08)
-- ADMIN administra reglas generales o específicas por Pochi; prioridad de específicas, vigencias inclusivas y shiftCount 1/2.
-- Sin DELETE: listado, detalle, POST, PUT, PATCH de validTo y resolución de regla. Cerrar vigencia y crear regla nueva son operaciones separadas, no atómicas.
-- Julio validó funcionalmente que una regla nueva afectaba liquidaciones.
-- Pendiente no bloqueante: investigar en el futuro la imposibilidad observada de cerrar una regla con fecha final pasada, sin asumir dónde está la restricción.
-
-### Weekly Closing (09)
-- Cierre por **OWNER + semana ISO**. ADMIN puede cerrar si todos los días de todos los Pochis incluidos en el snapshot de ese OWNER están resueltos; otros OWNER no bloquean.
-- MISSING_ACTIVITY: sin asignación ni estado diario. MISSING_SETTLEMENT: asignación que requiere liquidación.
-- DAY_OFF resuelve el día completo sin liquidación, aun con asignaciones; UNION_REST y NOT_WORKED resuelven días sin asignación.
-- Cierres ADMIN_CLOSED/OWNER_CLOSED protegen movimientos incluidos; OPEN no impone ese bloqueo.
-- Backend ajustado, frontend implementado, build y pruebas enfocadas satisfactorias, pruebas manuales parciales satisfactorias.
-- **Pendientes formales:** completar escenarios de estados especiales y módulos financieros sin UI; concurrencia financiera con PostgreSQL aislado cuando exista entorno; no bloquear automáticamente otros incrementos.
-
-### Pochi Daily Status (10)
-- Backend existente con CRUD `/api/pochi-daily-statuses`; unicidad por Pochi + fecha. ADMIN administra; OWNER consulta Pochis del propietario actual.
-- DAY_OFF = Día libre, **verde**. ADMIN decide discrecionalmente, **sin validación de cinco días**. Puede coexistir con asignaciones; no requiere liquidaciones ni cargos administrativos y aplica a todo el Pochi, no a conductor/turno.
-- UNION_REST = Descanso sindical, **naranja**. NOT_WORKED = No trabajado, **gris**, con comentario no blanco obligatorio. Ambos incompatibles con asignaciones del mismo día. Todos incompatibles con liquidaciones/cargos administrativos para esa fecha.
-- Frontend implementado: listado, filtros en URL, paginación, detalle, CRUD, confirmación, protección de cambios sin guardar, auditoría y controles por rol. No se modificó backend ni infraestructura.
-- En **Detalle de cierre semanal > Días pendientes**, acciones por día, solo ADMIN: MISSING_ACTIVITY → Registrar estado / Crear asignación; MISSING_SETTLEMENT → Registrar liquidación. Precargan Pochi y fecha; no guardan ni seleccionan asignación automáticamente; refrescan completitud desde backend.
-- Julio ajustó visualmente el detalle con encabezados naranjas por Pochi y botones junto a cada día; reportó pruebas manuales satisfactorias y confirmó que no pudo editar después de cerrar la semana.
-- Copilot reportó: `npm run build` y `npm run lint` aprobados; **51/51 pruebas enfocadas**, suite completa **244 aprobadas y 1 fallida**; 3 recorridos en navegador con API simulada; `git diff --check` sin errores. La prueba fallida de Weekly Closing esperaba `Semana ISO 53/2020`, con discrepancia de etiqueta preexistente en HEAD. **No declarar suite completa aprobada**.
-- No se ejecutó toda la batería contra backend real; pruebas de integración/escenarios extremos pendientes. Cierre funcional aceptado, sin afirmar validación técnica total.
-
-## 4. Metodología y restricciones
-
-1. Seleccionar el módulo y delimitar su alcance.
-2. Revisar requerimientos y realizar **inspección enfocada de backend**, solo lectura, con evidencia de endpoints, DTOs, reglas, permisos, relaciones y pruebas.
-3. Inspeccionar frontend de forma igualmente acotada para reutilizar componentes y patrones existentes.
-4. Analizar hallazgos y decidir diseño funcional/técnico en bloques con recomendación; **Julio aprueba antes de implementar**.
-5. Solo tras aprobación, generar manifiesto `.md` e instrucciones para Copilot; implementar con cambios limitados.
-6. Ejecutar build, lint, pruebas automatizadas y pruebas manuales; diferenciar pruebas ejecutadas, simuladas y pendientes; cerrar formalmente solo con evidencia y aceptación.
-
-**No inventar** endpoints, DTOs, permisos, validaciones, estados ni reglas financieras. No modificar infraestructura, agregar dependencias, introducir Flyway o refactorizar módulos ajenos sin justificación y aprobación. Reutilizar Axios/CSRF, TanStack Query, React Hook Form/Zod, componentes UI y patrones de navegación. No solicitar muchas clases manualmente ni subdividir artificialmente investigaciones. Backend vigente es autoridad para contratos y finanzas; inspecciones son evidencia histórica. Preservar cambios existentes del usuario. Distinguir claramente diseño, código implementado y validación real.
-
-## 5. Nuevo objetivo: Incremento 11 - Debts Management
-
-**Decisión seleccionada por Julio:** comenzar por **Deudas**, no Reports. Reports queda pospuesto porque todavía faltan Deudas, Pago de deudas y Cobros administrativos/Reglas administrativas.
-
-**Estado actual:** análisis inicial; **no** hay inspección confirmada del contrato backend de deudas, permisos, relaciones con conductores/Pochis, saldo, pagos, liquidaciones o cierres. No suponer que una diferencia de liquidación crea deuda. No generar manifiesto de implementación ni código antes de aprobar diseño.
-
-**Primera tarea del siguiente hilo:** inspección pequeña y de solo lectura del backend de Deudas para determinar operaciones y contratos reales, validaciones financieras, propietario/deudor, relaciones con pagos, liquidaciones y cierres, permisos ADMIN/OWNER, y pruebas existentes. Después inspeccionar frontend y decidir UX.
-
-## 6. Documentación de referencia
-
-Mantener separados los reportes de inspección y manifiestos de cada incremento. Referencias: `07-settlements-management.md`, `settlement.md`, `settlement_rules.md`, `08-settlement-rules-management.md`, `10-pochi-daily-status-management-backend-inspection.md`, `10-pochi-daily-status-management-frontend-inspection.md`, `10-pochi-daily-status-management-implementation-manifest.md`. Consultar contratos contra código vigente.
-
-## 7. Mensaje de apertura sugerido
-
-Continuemos el frontend de AdministraPochi usando `administra-pochi-contexto.md` como contexto único. Los incrementos 01–08 están cerrados; el 09 sigue con pendientes técnicos documentados; el 10 fue implementado y aceptado funcionalmente, con una prueba preexistente fallida en la suite completa y validaciones reales pendientes. Seleccionamos el **Incremento 11: Debts Management**, antes de Debt Payments, Administrative Charges/Rules y Reports. Primero analiza el backend de Deudas con una inspección enfocada, solo lectura, para conocer contratos, reglas, relaciones financieras y permisos reales. Después revisaremos frontend, diseño y decisiones juntos. No implementes ni generes manifiesto todavía; no inventes reglas ni repitas investigaciones generales.
+## 6. Mensaje de apertura sugerido
+Continuemos AdministraPochi usando `administra-pochi-contexto-actualizado.md` como contexto único. Los incrementos 01–08 están cerrados; 09 conserva pendientes técnicos, 10 está aceptado funcionalmente y 11 (Deudas + Pagos) está implementado con pruebas satisfactorias reportadas y ajustes UX validados por Julio, pero con concurrencia PostgreSQL pendiente. Seleccionamos el **Incremento 12: Administrative Charges & Administrative Rules Management** en un solo módulo y dejamos Reports Management para el final. Comencemos revisando requerimientos e inspeccionando el backend de cobros y reglas administrativas, solo lectura, con evidencia de contratos, reglas financieras, permisos, relaciones con liquidaciones/Pochis/OWNER, cierres y pruebas. Luego revisaremos frontend y aprobaremos diseño. No implementar, no inventar reglas ni repetir investigaciones generales.

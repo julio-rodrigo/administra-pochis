@@ -41,6 +41,8 @@ import com.administrapochi.repositories.WeeklyClosingReopenRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
@@ -53,6 +55,10 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.DayOfWeek;
+import java.time.ZoneId;
+import java.time.temporal.IsoFields;
+import java.time.temporal.TemporalAdjusters;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -71,7 +77,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.jpa.show-sql=false",
-        "security.remember-me.key=test-key"
+        "security.remember-me.key=test-key",
+        "financial.business-zone=UTC"
 })
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Transactional
@@ -122,9 +129,9 @@ class OwnerScopeIntegrationTest {
                 .curp("TEST00000000000001").bloodType(BloodType.O_POSITIVE).build());
         Settlement firstSettlement = settlements.save(settlement(driver, firstPochi));
         Settlement secondSettlement = settlements.save(settlement(driver, secondPochi));
-        firstDebt = debt(driver, firstSettlement);
-        secondDebt = debt(driver, secondSettlement);
-        unlinkedDebt = debt(driver, null);
+        firstDebt = debt(driver, firstSettlement, first);
+        secondDebt = debt(driver, secondSettlement, second);
+        unlinkedDebt = debt(driver, null, first);
         firstDebt.setCreatedBy(second);
         secondDebt.setCreatedBy(first);
         unlinkedDebt.setCreatedBy(first);
@@ -149,7 +156,7 @@ class OwnerScopeIntegrationTest {
     }
 
     @Test
-    void ownerQueriesAndReportTotalsFollowCurrentPochiOwnership() throws Exception {
+    void ownerDebtVisibilityFollowsHistoricalOwnerWhileOtherResourcesFollowCurrentOwnership() throws Exception {
         mvc.perform(get("/api/expenses").with(authentication(auth(first))).param("size", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].id").value(firstExpense.getId()));
@@ -158,16 +165,20 @@ class OwnerScopeIntegrationTest {
         mvc.perform(get("/api/expenses/{id}", secondExpense.getId()).with(authentication(auth(first))))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/driver-debts").param("size", "1").with(authentication(auth(first))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.content[0].id").value(firstDebt.getId()));
-        mvc.perform(get("/api/driver-debts").with(authentication(auth(admin))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].id").value(firstDebt.getId()))
+                .andExpect(jsonPath("$.content[0].ownerId").value(first.getId()))
+                .andExpect(jsonPath("$.content[0].ownerName").value(first.getName()));
+        mvc.perform(get("/api/driver-debts").param("sort", "id,asc").with(authentication(auth(admin))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.content[1].ownerName").value(second.getName()));
         mvc.perform(get("/api/driver-debts/{id}/payments", firstDebt.getId()).with(authentication(auth(first))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/api/driver-debts/{id}/payments", secondDebt.getId()).with(authentication(auth(first))))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/driver-debts/{id}", unlinkedDebt.getId()).with(authentication(auth(first))))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ownerId").value(first.getId()))
+                .andExpect(jsonPath("$.ownerName").value(first.getName()));
         mvc.perform(get("/api/weekly-closings/{id}", closing.getId()).with(authentication(auth(first))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.pochiIds.length()").value(1))
                 .andExpect(jsonPath("$.totalDayCount").value(7))
@@ -203,9 +214,13 @@ class OwnerScopeIntegrationTest {
         mvc.perform(get("/api/expenses/{id}", firstExpense.getId()).with(authentication(auth(first))))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/driver-debts/{id}/payments", firstDebt.getId()).with(authentication(auth(first))))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk());
         mvc.perform(get("/api/driver-debts").with(authentication(auth(second))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get("/api/reports/weekly/2026/47").with(authentication(auth(first))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.debtPaymentsReceived").value(12.00));
+        mvc.perform(get("/api/reports/weekly/history").with(authentication(auth(first))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].debtPaymentsReceived").value(12.00));
         mvc.perform(get("/api/weekly-closings/{id}", closing.getId()).with(authentication(auth(first))))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/expenses").with(authentication(auth(second))).param("size", "1"))
@@ -213,7 +228,7 @@ class OwnerScopeIntegrationTest {
         mvc.perform(get("/api/reports/weekly/2026/47").with(authentication(auth(second))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.pochis.length()").value(2))
                 .andExpect(jsonPath("$.summary.expenses").value(30.00))
-                .andExpect(jsonPath("$.summary.debtPaymentsReceived").value(5.00));
+                .andExpect(jsonPath("$.summary.debtPaymentsReceived").value(0.00));
 
         WeeklyClosing previous = closings.save(WeeklyClosing.builder().owner(first).weekYear(2026).weekNumber(46)
                 .weekStart(LocalDate.of(2026, 11, 9)).weekEnd(LocalDate.of(2026, 11, 15))
@@ -223,7 +238,19 @@ class OwnerScopeIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].expenses").value(30.00))
-                .andExpect(jsonPath("$.content[0].debtPaymentsReceived").value(5.00));
+                .andExpect(jsonPath("$.content[0].debtPaymentsReceived").value(0.00));
+    }
+
+    @Test
+    void debtPageLoadsOwnersWithThePage() {
+        entityManager.flush();
+        entityManager.clear();
+
+        var page = debts.findAll((Specification<DriverDebt>) (root, query, builder) -> builder.conjunction(),
+                PageRequest.of(0, 20));
+        var persistence = entityManager.getEntityManagerFactory().getPersistenceUnitUtil();
+        assertThat(page.getTotalElements()).isEqualTo(3);
+        assertThat(page.getContent()).allSatisfy(debt -> assertThat(persistence.isLoaded(debt, "owner")).isTrue());
     }
 
     @Test
@@ -243,7 +270,7 @@ class OwnerScopeIntegrationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/driver-debts/{id}/payments", unlinkedDebt.getId())
                         .with(authentication(auth(first))))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/api/driver-debts/{id}/payments", unlinkedDebt.getId())
                         .with(authentication(auth(admin))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
@@ -254,7 +281,8 @@ class OwnerScopeIntegrationTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/reports/weekly/2026/47").with(authentication(auth(first))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.summary.expenses").value(10.00))
-                .andExpect(jsonPath("$.summary.debtPaymentsReceived").value(5.00));
+                .andExpect(jsonPath("$.summary.debtPaymentsReceived").value(12.00))
+                .andExpect(jsonPath("$.independentDebtPayments.length()").value(1));
     }
 
     @Test
@@ -304,14 +332,14 @@ class OwnerScopeIntegrationTest {
         mvc.perform(post("/api/expenses").with(authentication(auth(admin))).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expenseTypeId\":" + expenseTypeId + ",\"pochiId\":" + firstPochi.getId()
-                                + ",\"amount\":10,\"expenseDate\":\"2026-11-16\",\"paidByUserId\":"
+                                + ",\"amount\":10,\"expenseDate\":\"2026-11-23\",\"paidByUserId\":"
                                 + first.getId() + ",\"registeredByUserId\":" + first.getId() + "}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.paidByUserId").value(admin.getId()))
                 .andExpect(jsonPath("$.registeredByUserId").value(admin.getId()));
         mvc.perform(post("/api/driver-debts").with(authentication(auth(admin))).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"driverId\":" + firstDebt.getDriver().getId() + ",\"settlementId\":"
-                                + firstDebt.getSettlement().getId() + ",\"amount\":10,"
+                        .content("{\"driverId\":" + firstDebt.getDriver().getId() + ",\"ownerId\":"
+                                + second.getId() + ",\"amount\":10,"
                                 + "\"description\":\"test\",\"debtDate\":\"2026-11-16\",\"createdById\":"
                                 + first.getId() + "}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.createdById").value(admin.getId()));
@@ -320,6 +348,92 @@ class OwnerScopeIntegrationTest {
                         .content("{\"amount\":5,\"paymentDate\":\"2026-11-16\",\"createdById\":"
                                 + first.getId() + "}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.createdById").value(admin.getId()));
+    }
+
+    @Test
+    void cancelledPartialDebtKeepsHistoricalPaymentsInDetailAndHistory() throws Exception {
+        firstDebt.setStatus(DriverDebtStatus.PARTIALLY_PAID);
+        debts.saveAndFlush(firstDebt);
+        mvc.perform(patch("/api/driver-debts/{id}/cancel", firstDebt.getId())
+                        .with(authentication(auth(admin))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cancellationReason\":\"Correction\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.paidAmount").value(5.00))
+                .andExpect(jsonPath("$.remainingAmount").value(10.00))
+                .andExpect(jsonPath("$.collectibleAmount").value(0));
+        mvc.perform(post("/api/driver-debts/{id}/payments", firstDebt.getId())
+                        .with(authentication(auth(admin))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":1,\"paymentDate\":\"2026-11-23\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/reports/weekly/2026/47").with(authentication(auth(first))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.debtPaymentsReceived").value(12.00))
+                .andExpect(jsonPath("$.summary.newDriverDebts").value(30.00))
+                .andExpect(jsonPath("$.pochis[0].debtsGenerated[0].status").value("CANCELLED"))
+                .andExpect(jsonPath("$.independentDebts.length()").value(1))
+                .andExpect(jsonPath("$.independentDebtPayments[0].origin").doesNotExist());
+        mvc.perform(get("/api/reports/weekly/history").with(authentication(auth(first))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].debtPaymentsReceived").value(12.00));
+        mvc.perform(patch("/api/driver-debts/{id}/cancel", unlinkedDebt.getId())
+                        .with(authentication(auth(first))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cancellationReason\":\"No permission\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void independentMovementsRespectOwnersClosedWeekAndReopening() throws Exception {
+        String create = "{\"driverId\":" + firstDebt.getDriver().getId() + ",\"ownerId\":" + first.getId()
+                + ",\"amount\":10,\"description\":\"test\",\"debtDate\":\"2026-11-16\"}";
+        mvc.perform(post("/api/driver-debts").with(authentication(auth(admin))).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(create))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/driver-debts/{id}/payments", unlinkedDebt.getId())
+                        .with(authentication(auth(admin))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":1,\"paymentDate\":\"2026-11-16\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/api/driver-debts/{id}/payments", unlinkedDebt.getId())
+                        .with(authentication(auth(admin))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":1,\"paymentDate\":\"2026-11-23\"}"))
+                .andExpect(status().isCreated());
+        closing.setStatus(WeeklyClosingStatus.OPEN);
+        closings.saveAndFlush(closing);
+        mvc.perform(post("/api/driver-debts").with(authentication(auth(admin))).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(create))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void cancellationUsesCurrentBusinessWeekRatherThanDebtOriginWeek() throws Exception {
+        LocalDate today = LocalDate.now(ZoneId.of("UTC"));
+        LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        WeeklyClosing currentClosing = monday.equals(closing.getWeekStart()) ? closing
+                : closings.saveAndFlush(WeeklyClosing.builder().owner(first)
+                        .weekStart(monday).weekEnd(monday.plusDays(6))
+                        .weekYear(today.get(IsoFields.WEEK_BASED_YEAR))
+                        .weekNumber(today.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
+                        .status(WeeklyClosingStatus.ADMIN_CLOSED).build());
+        var cancel = patch("/api/driver-debts/{id}/cancel", unlinkedDebt.getId())
+                .with(authentication(auth(admin))).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"cancellationReason\":\"Correction\"}");
+        mvc.perform(cancel).andExpect(status().isConflict());
+        currentClosing.setStatus(WeeklyClosingStatus.OPEN);
+        closings.saveAndFlush(currentClosing);
+        mvc.perform(cancel).andExpect(status().isOk()).andExpect(jsonPath("$.collectibleAmount").value(0));
+    }
+
+    @Test
+    void linkedDebtRequiresMatchingHistoricalOwnerAndDriver() throws Exception {
+        String base = "\"driverId\":" + firstDebt.getDriver().getId() + ",\"settlementId\":"
+                + firstDebt.getSettlement().getId()
+                + ",\"amount\":10,\"description\":\"test\",\"debtDate\":\"2026-11-23\"";
+        mvc.perform(post("/api/driver-debts").with(authentication(auth(admin))).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{" + base + ",\"ownerId\":" + first.getId() + "}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.ownerId").value(first.getId()));
+        mvc.perform(post("/api/driver-debts").with(authentication(auth(admin))).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{" + base + ",\"ownerId\":" + second.getId() + "}"))
+                .andExpect(status().isConflict());
     }
 
     private void assertScopedResource(String path, Integer ownId, Integer otherId) throws Exception {
@@ -419,8 +533,8 @@ class OwnerScopeIntegrationTest {
                 .expectedAmount(new BigDecimal("50.00")).acceptedAmount(new BigDecimal("50.00")).build();
     }
 
-    private DriverDebt debt(Driver driver, Settlement settlement) {
-        return DriverDebt.builder().driver(driver).settlement(settlement).amount(new BigDecimal("15.00"))
+    private DriverDebt debt(Driver driver, Settlement settlement, User owner) {
+        return DriverDebt.builder().driver(driver).owner(owner).settlement(settlement).amount(new BigDecimal("15.00"))
                 .status(DriverDebtStatus.PENDING).description("Test debt")
                 .debtDate(LocalDate.of(2026, 11, 16)).build();
     }

@@ -100,11 +100,11 @@ docker compose down
 
 ADMIN tiene acceso global a los endpoints de negocio, sujeto a las reglas existentes.
 OWNER puede consultar su perfil y los recursos vinculados a sus Pochis actuales, cambiar su
-contraseña y cerrar un Weekly Closing elegible propio. Los listados, conteos y reportes se
-filtran en el backend por `pochis.owner_id`; al cambiar el propietario también cambia el
-acceso al historial. Los gastos sin Pochi y las deudas sin relación demostrable con un
-Pochi no son visibles para OWNER. Licencias, ausencias y catálogos administrativos siguen
-restringidos a ADMIN.
+contraseña y cerrar un Weekly Closing elegible propio. Los recursos operativos y gastos se
+filtran por el propietario actual del Pochi. Las deudas y sus pagos se filtran por el OWNER
+histórico de la deuda, incluidas las deudas independientes; una transferencia del Pochi no
+cambia ese acceso. Los gastos sin Pochi no son visibles para OWNER. Licencias, ausencias y
+catálogos administrativos siguen restringidos a ADMIN.
 
 El cierre requiere que todos los Pochis incluidos sigan perteneciendo al OWNER histórico
 del cierre. En cierres con Pochis transferidos se limitan los datos y totales al ownership
@@ -113,8 +113,9 @@ detalles de reportes de una semana con varios cierres visibles, el parámetro `o
 selecciona el propietario histórico del cierre, sin ampliar el scope de Pochis accesibles.
 Los reportes OWNER solo incluyen cierres `ADMIN_CLOSED` o `OWNER_CLOSED`.
 Las reglas actuales del reporte excluyen los gastos globales de los totales; no les asignan
-un Pochi ni un propietario. Las deudas y sus pagos solo son visibles para OWNER cuando
-existe la relación `deuda → settlement → Pochi` y el Pochi le pertenece actualmente.
+un Pochi ni un propietario. Las deudas y pagos se atribuyen al OWNER histórico de la deuda;
+los independientes aparecen en `independentDebts` e `independentDebtPayments`, sin Pochi.
+El reporte conserva los pagos de deudas canceladas en la semana de `paymentDate`.
 PostgreSQL debe contener la tabla
 `persistent_logins` descrita en `docs/backend-modules/authentication_authorization.md`.
 
@@ -123,6 +124,13 @@ repositorio. Las cookies son seguras por defecto; únicamente para HTTP local co
 `SECURITY_COOKIE_SECURE=false`. Detrás de un proxy confiable que reemplace las cabeceras
 reenviadas, configure `FORWARD_HEADERS_STRATEGY=framework`; no confíe en esas cabeceras
 directamente desde Internet. No habilite logs de solicitudes, parámetros JDBC ni tokens.
+
+Para cancelar deudas configure `FINANCIAL_BUSINESS_ZONE` con la zona horaria IANA aprobada
+para el negocio. La fecha efectiva de cancelación se determina en esa zona; si falta o es
+inválida, la cancelación devuelve 503 y no modifica la deuda. Crear una deuda vinculada a
+una liquidación requiere evidencia inequívoca del OWNER en los snapshots de la semana de
+origen. Sin evidencia, o si hay propietarios contradictorios, se rechaza la operación.
+`remainingAmount` es el saldo matemático actual y `collectibleAmount` es cero tras cancelar.
 
 El cliente obtiene el token CSRF mediante `GET /api/auth/csrf` y envía el valor recibido en el
 header indicado por la respuesta para cada operación que modifica datos. Debe obtener un token

@@ -95,10 +95,6 @@ public class ReportsService {
         boolean preview = closing.getStatus() == WeeklyClosingStatus.OPEN;
         List<ReportWarningResponse> exclusions = new ArrayList<>();
         if (scope.admin()) {
-            repository.findUnresolvedPayments(weekStart, weekEnd).forEach(p -> exclusions.add(
-                    new ReportWarningResponse("DEBT_PAYMENT_OWNER_UNRESOLVED",
-                            "Debt payment excluded because its Owner cannot be determined.",
-                            null, p.getDate(), null, "DriverDebtPayment", p.getId())));
             if (preview) {
                 repository.findGlobalExpenses(weekStart, weekEnd).forEach(e -> exclusions.add(
                         new ReportWarningResponse("EXPENSE_WITHOUT_POCHI_EXCLUDED",
@@ -113,7 +109,8 @@ public class ReportsService {
                     new WeeklyReportResponse.WeeklyClosingReportResponse(metadata.weeklyClosingId(),
                             metadata.ownerId(), metadata.status(), null, metadata.adminClosedAt(),
                             metadata.ownerClosedAt(), metadata.preview()),
-                    result.pochis(), result.summary(), result.warnings());
+                    result.pochis(), result.independentDebts(), result.independentDebtPayments(),
+                    result.summary(), result.warnings());
         }
         return result;
     }

@@ -19,6 +19,10 @@ public class DriverDebtCreateRequest {
     @Positive
     private Integer driverId;
 
+    @NotNull
+    @Positive
+    private Integer ownerId;
+
     @Positive
     private Integer settlementId;
 

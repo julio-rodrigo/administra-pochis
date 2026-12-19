@@ -16,12 +16,14 @@ import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.entities.Settlement;
 import com.administrapochi.models.entities.User;
 import com.administrapochi.models.enums.DriverDebtStatus;
+import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.mappers.DriverDebtMapper;
 import com.administrapochi.models.mappers.DriverDebtPaymentMapper;
 import com.administrapochi.repositories.DriverDebtPaymentRepository;
 import com.administrapochi.repositories.DriverDebtRepository;
 import com.administrapochi.repositories.DriverRepository;
 import com.administrapochi.repositories.SettlementRepository;
+import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,10 +31,12 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -65,6 +69,9 @@ class DriverDebtServiceImplTest {
     private PochiDailyStatusPolicy dailyStatusPolicy;
     @Mock
     private WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
+    @Mock
+    private WeeklyClosingPochiRepository closingPochiRepository;
+    private final User owner = User.builder().id(9).role(UserRole.OWNER).build();
     private final User actor = User.builder().id(37)
             .role(com.administrapochi.models.enums.UserRole.ADMIN).build();
 
@@ -73,6 +80,9 @@ class DriverDebtServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(service, "businessZone", "UTC");
+        lenient().when(weeklyClosingMovementLockPolicy.lockOwner(9)).thenReturn(owner);
+        lenient().when(debtRepository.findOwnerIdById(DEBT_ID)).thenReturn(Optional.of(9));
         lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(actor);
         lenient().when(dailyStatusPolicy.lockPochi(any()))
                 .thenAnswer(invocation -> Pochi.builder()
@@ -135,13 +145,16 @@ class DriverDebtServiceImplTest {
         Driver driver = Driver.builder().id(4).build();
         Settlement settlement = Settlement.builder()
                 .id(8)
+                .driver(driver)
                 .pochi(Pochi.builder().id(82).build())
+                .workDate(LocalDate.of(2026, 11, 13))
                 .acceptedAmount(new BigDecimal("300.00"))
                 .build();
         DriverDebtCreateRequest request = debtRequest("125.00");
         request.setSettlementId(8);
         when(driverRepository.findById(4)).thenReturn(Optional.of(driver));
         when(settlementRepository.findById(8)).thenReturn(Optional.of(settlement));
+        when(closingPochiRepository.findOriginOwnerIds(82, settlement.getWorkDate())).thenReturn(List.of(9));
         when(debtRepository.save(any(DriverDebt.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(debtMapper.toResponse(any(DriverDebt.class), any(BigDecimal.class)))
                 .thenReturn(DriverDebtResponse.builder().status(DriverDebtStatus.PENDING).build());
@@ -152,6 +165,40 @@ class DriverDebtServiceImplTest {
         verify(debtRepository).save(debtCaptor.capture());
         assertThat(debtCaptor.getValue().getSettlement()).isSameAs(settlement);
         assertThat(debtCaptor.getValue().getAmount()).isEqualByComparingTo("125.00");
+    }
+
+    @Test
+    void rejectsUnprovenOrConflictingSettlementOwnershipAndDriver() {
+        Driver driver = Driver.builder().id(4).build();
+        Settlement settlement = Settlement.builder().id(8).driver(driver)
+                .pochi(Pochi.builder().id(82).build()).workDate(LocalDate.of(2026, 11, 13)).build();
+        DriverDebtCreateRequest request = debtRequest("125.00");
+        request.setSettlementId(8);
+        when(driverRepository.findById(4)).thenReturn(Optional.of(driver));
+        when(settlementRepository.findById(8)).thenReturn(Optional.of(settlement));
+        when(closingPochiRepository.findOriginOwnerIds(82, settlement.getWorkDate()))
+                .thenReturn(List.of(), List.of(9, 10), List.of(10));
+        for (int i = 0; i < 3; i++) {
+            assertThrows(DriverDebtConflictException.class, () -> service.create(request));
+        }
+        settlement.setDriver(Driver.builder().id(5).build());
+        assertThrows(InvalidDriverDebtException.class, () -> service.create(request));
+        verify(debtRepository, never()).save(any());
+    }
+
+    @Test
+    void rejectsOwnerThatDoesNotHaveOwnerRole() {
+        when(weeklyClosingMovementLockPolicy.lockOwner(9)).thenReturn(actor);
+        assertThrows(InvalidDriverDebtException.class, () -> service.create(debtRequest("10.00")));
+        verify(debtRepository, never()).save(any());
+    }
+
+    @Test
+    void cancellationWithoutConfiguredBusinessZoneFailsBeforeChangingDebt() {
+        ReflectionTestUtils.setField(service, "businessZone", "");
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.cancel(DEBT_ID, "Correction"));
+        verify(debtRepository, never()).findByIdForUpdate(any());
     }
 
     @Test
@@ -236,10 +283,9 @@ class DriverDebtServiceImplTest {
     }
 
     @Test
-    void cancellationRequiresReasonAndNoPaymentHistory() {
+    void cancellationRequiresReasonAndPreservesAudit() {
         DriverDebt debt = debt(DriverDebtStatus.PENDING, "100.00");
         when(debtRepository.findByIdForUpdate(DEBT_ID)).thenReturn(Optional.of(debt));
-        when(paymentRepository.existsByDriverDebtId(DEBT_ID)).thenReturn(false);
         when(paymentRepository.sumAmountByDriverDebtId(DEBT_ID)).thenReturn(BigDecimal.ZERO);
         when(debtRepository.save(debt)).thenReturn(debt);
         when(debtMapper.toResponse(debt, BigDecimal.ZERO))
@@ -256,16 +302,19 @@ class DriverDebtServiceImplTest {
     }
 
     @Test
-    void rejectsCancellationAfterAnyPaymentRecord() {
-        when(debtRepository.findByIdForUpdate(DEBT_ID))
-                .thenReturn(Optional.of(debt(DriverDebtStatus.PARTIALLY_PAID, "100.00")));
-        when(paymentRepository.existsByDriverDebtId(DEBT_ID)).thenReturn(true);
+    void cancelsPartiallyPaidDebtWithoutDiscardingPaymentTotal() {
+        DriverDebt debt = debt(DriverDebtStatus.PARTIALLY_PAID, "100.00");
+        when(debtRepository.findByIdForUpdate(DEBT_ID)).thenReturn(Optional.of(debt));
+        when(paymentRepository.sumAmountByDriverDebtId(DEBT_ID)).thenReturn(new BigDecimal("25.00"));
+        when(debtRepository.save(debt)).thenReturn(debt);
+        when(debtMapper.toResponse(debt, new BigDecimal("25.00")))
+                .thenReturn(DriverDebtResponse.builder().status(DriverDebtStatus.CANCELLED).build());
 
-        DriverDebtConflictException exception = assertThrows(
-                DriverDebtConflictException.class, () -> service.cancel(DEBT_ID, "Do not cancel"));
+        service.cancel(DEBT_ID, "Cancelled");
 
-        assertThat(exception).hasMessage("A debt with registered payments cannot be cancelled.");
-        verify(debtRepository, never()).save(any());
+        assertThat(debt.getStatus()).isEqualTo(DriverDebtStatus.CANCELLED);
+        verify(debtMapper).toResponse(debt, new BigDecimal("25.00"));
+        verify(paymentRepository, never()).delete(any());
     }
 
     @Test
@@ -288,6 +337,7 @@ class DriverDebtServiceImplTest {
     private DriverDebtCreateRequest debtRequest(String amount) {
         DriverDebtCreateRequest request = new DriverDebtCreateRequest();
         request.setDriverId(4);
+        request.setOwnerId(9);
         request.setAmount(new BigDecimal(amount));
         request.setDescription("Manual driver debt");
         request.setDebtDate(LocalDate.of(2026, 11, 13));
@@ -305,6 +355,7 @@ class DriverDebtServiceImplTest {
         return DriverDebt.builder()
                 .id(DEBT_ID)
                 .driver(Driver.builder().id(4).firstName("Ada").firstLastName("Driver").build())
+                .owner(owner)
                 .amount(new BigDecimal(amount))
                 .status(status)
                 .description("Manual driver debt")

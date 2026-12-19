@@ -53,6 +53,10 @@ export function SettlementDetailPage() {
               !!difference &&
               <div><dt className="text-muted-foreground">Diferencia informativa</dt><dd>{formatMinorUnits(difference)}</dd></div>
             }
+            {difference < 0n && user.role === 'ADMIN' && <div className="sm:col-span-2">
+              <Button nativeButton={false} role="link" variant="outline" render={<Link to={`/app/debts/new?settlementId=${settlement.id}`} />}>Sugerir deuda por diferencia</Button>
+              <p className="mt-2 text-sm text-muted-foreground">La creación es manual y el importe sugerido puede modificarse.</p>
+            </div>}
             {settlement.adjustmentReason &&
               <div className="sm:col-span-2">
                 <dt className="text-muted-foreground">Motivo del ajuste</dt>

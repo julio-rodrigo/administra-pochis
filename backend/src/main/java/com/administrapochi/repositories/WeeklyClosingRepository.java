@@ -32,6 +32,18 @@ public interface WeeklyClosingRepository extends JpaRepository<WeeklyClosing, In
     @Query("SELECT closing FROM WeeklyClosing closing WHERE closing.id = :id")
     Optional<WeeklyClosing> findDetailsByIdForUpdate(@Param("id") Integer id);
 
+    @Query("SELECT closing.owner.id FROM WeeklyClosing closing WHERE closing.id = :id")
+    Optional<Integer> findOwnerIdById(@Param("id") Integer id);
+
+    @Query("""
+            SELECT CASE WHEN COUNT(closing) > 0 THEN true ELSE false END
+            FROM WeeklyClosing closing
+            WHERE closing.owner.id = :ownerId AND closing.weekStart <= :date
+              AND closing.weekEnd >= :date AND closing.status IN :statuses
+            """)
+    boolean existsProtectedMovementForOwnerAndDate(@Param("ownerId") Integer ownerId,
+            @Param("date") LocalDate date, @Param("statuses") List<WeeklyClosingStatus> statuses);
+
     Optional<WeeklyClosing> findFirstByOwner_IdAndWeekStartBeforeAndStatusOrderByWeekStartAscIdAsc(
             Integer ownerId, LocalDate weekStart, WeeklyClosingStatus status);
 

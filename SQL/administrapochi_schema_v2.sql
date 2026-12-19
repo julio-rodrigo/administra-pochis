@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict KhgEmpDLiRdXVd6GJb45cTq2s9nfvyAS4dcCpsBTD1VYufK422tAn030rGqcUml
+\restrict ars6xRzSGOJ2Dg9jqteFeRTqjm6FAeJsLb9uGESNuRi59aoemu5nVUaAL4GBxMQ
 
 -- Dumped from database version 16.16 (Debian 16.16-1.pgdg13+1)
 -- Dumped by pg_dump version 16.16 (Debian 16.16-1.pgdg13+1)
@@ -669,7 +669,7 @@ CREATE TABLE public.weekly_closings (
     owner_closed_by integer,
     owner_closed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT chk_weekly_closings_admin_close CHECK (((((status)::text = 'OPEN'::text) AND (admin_closed_by IS NULL) AND (admin_closed_at IS NULL)) OR (((status)::text = ANY ((ARRAY['ADMIN_CLOSED'::character varying, 'OWNER_CLOSED'::character varying])::text[])) AND (admin_closed_by IS NOT NULL) AND (admin_closed_at IS NOT NULL)))),
+    CONSTRAINT chk_weekly_closings_admin_close CHECK (((((status)::text = 'OPEN'::text) AND (((admin_closed_by IS NULL) AND (admin_closed_at IS NULL)) OR ((admin_closed_by IS NOT NULL) AND (admin_closed_at IS NOT NULL)))) OR (((status)::text = ANY ((ARRAY['ADMIN_CLOSED'::character varying, 'OWNER_CLOSED'::character varying])::text[])) AND (admin_closed_by IS NOT NULL) AND (admin_closed_at IS NOT NULL)))),
     CONSTRAINT chk_weekly_closings_owner_close CHECK (((((status)::text <> 'OWNER_CLOSED'::text) AND (owner_closed_by IS NULL) AND (owner_closed_at IS NULL)) OR (((status)::text = 'OWNER_CLOSED'::text) AND (owner_closed_by IS NOT NULL) AND (owner_closed_at IS NOT NULL)))),
     CONSTRAINT chk_weekly_closings_status CHECK (((status)::text = ANY ((ARRAY['OPEN'::character varying, 'ADMIN_CLOSED'::character varying, 'OWNER_CLOSED'::character varying])::text[]))),
     CONSTRAINT chk_weekly_closings_week_dates CHECK ((week_end = (week_start + 6))),
@@ -1587,5 +1587,5 @@ ALTER TABLE ONLY public.weekly_closings
 -- PostgreSQL database dump complete
 --
 
-\unrestrict KhgEmpDLiRdXVd6GJb45cTq2s9nfvyAS4dcCpsBTD1VYufK422tAn030rGqcUml
+\unrestrict ars6xRzSGOJ2Dg9jqteFeRTqjm6FAeJsLb9uGESNuRi59aoemu5nVUaAL4GBxMQ
 

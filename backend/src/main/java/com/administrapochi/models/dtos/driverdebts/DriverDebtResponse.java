@@ -15,10 +15,13 @@ public class DriverDebtResponse {
     private Integer id;
     private Integer driverId;
     private String driverName;
+    private Integer ownerId;
+    private String ownerName;
     private Integer settlementId;
     private BigDecimal amount;
     private BigDecimal paidAmount;
     private BigDecimal remainingAmount;
+    private BigDecimal collectibleAmount;
     private DriverDebtStatus status;
     private String description;
     private LocalDate debtDate;

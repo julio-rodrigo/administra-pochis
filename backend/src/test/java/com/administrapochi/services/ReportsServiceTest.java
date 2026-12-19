@@ -149,7 +149,6 @@ class ReportsServiceTest {
         var payment = DriverDebtPayment.builder().id(61).driverDebt(olderDebt).paymentDate(END)
                 .amount(money("100.01")).notes("Cash").build();
         when(repository.findPayments(CLOSING_ID)).thenReturn(List.of(payment));
-        when(repository.findUnresolvedPayments(START, END)).thenReturn(List.of(dated(62, END)));
 
         var report = reports.weeklyByRange(OWNER_ID, START, END);
         assertThat(report.pochis()).extracting(p -> p.pochiId()).containsExactly(1, 2);
@@ -200,7 +199,7 @@ class ReportsServiceTest {
         assertThat(pochi.summary().totalToOwner().add(report.pochis().getLast().summary().totalToOwner()))
                 .isEqualByComparingTo(report.summary().totalToOwner());
         assertThat(report.warnings()).extracting(ReportWarningResponse::code).contains(
-                "DEBT_PAYMENT_OWNER_UNRESOLVED", "EXPENSE_WITHOUT_POCHI_EXCLUDED",
+                "EXPENSE_WITHOUT_POCHI_EXCLUDED",
                 "ASSIGNMENT_WITHOUT_SETTLEMENT", "MISSING_ADMINISTRATION_CHARGE", "MISSING_DAILY_STATUS");
         verify(repository).findWeek(OWNER_ID, START, END, PageRequest.of(0, 2));
         verify(repository).findSnapshotPochis(CLOSING_ID);
@@ -213,7 +212,6 @@ class ReportsServiceTest {
         verify(repository).findPayments(CLOSING_ID);
         verify(repository).sumPaidByDebt(List.of(51));
         verify(repository).findGlobalExpenses(START, END);
-        verify(repository).findUnresolvedPayments(START, END);
         verifyNoMoreInteractions(repository);
         assertThat(settlement.getAcceptedAmount()).isEqualByComparingTo("150.00");
         assertThat(debt.getStatus()).isEqualTo(DriverDebtStatus.PARTIALLY_PAID);
@@ -227,7 +225,6 @@ class ReportsServiceTest {
                 .thenReturn(List.of(Pochi.builder().id(1).economicNumber("82").build()));
         assertThat(reports.weekly(null, 2026, 47).pochis()).extracting(p -> p.pochiId()).containsExactly(1);
         verify(repository).findExpenses(List.of(1), START, END);
-        verify(repository, never()).findUnresolvedPayments(any(), any());
         verify(repository, never()).findGlobalExpenses(any(), any());
     }
 

@@ -46,8 +46,10 @@ class WeeklyReportAssembler {
         var chargesByPochi = group(data.charges(), c -> c.getPochi().getId());
         var settlements = group(data.settlements(), s -> s.getPochi().getId());
         var expenses = group(data.expenses(), e -> e.getPochi().getId());
-        var debts = group(data.debts(), d -> d.getSettlement().getPochi().getId());
-        var payments = group(data.payments(), p -> p.getDriverDebt().getSettlement().getPochi().getId());
+        var debts = group(data.debts().stream().filter(d -> d.getSettlement() != null).toList(),
+                d -> d.getSettlement().getPochi().getId());
+        var payments = group(data.payments().stream().filter(p -> p.getDriverDebt().getSettlement() != null).toList(),
+                p -> p.getDriverDebt().getSettlement().getPochi().getId());
         Map<Integer, Settlement> settlementByAssignment = indexSettlements(data.settlements(), warnings);
 
         List<PochiWeeklyReportResponse> details = pochis.values().stream()
@@ -80,13 +82,23 @@ class WeeklyReportAssembler {
                             pochiExpenses, pochiDebts, pochiPayments, summary);
                 }).toList();
         var summaries = details.stream().map(PochiWeeklyReportResponse::summary).toList();
+        var independentDebts = data.debts().stream().filter(d -> d.getSettlement() == null)
+                .sorted(Comparator.comparing(DriverDebt::getDebtDate).thenComparing(DriverDebt::getId))
+                .map(d -> mapper.toDebt(d, d.getAmount().subtract(data.paidByDebt().getOrDefault(d.getId(), ZERO))))
+                .toList();
+        var independentPayments = data.payments().stream().filter(p -> p.getDriverDebt().getSettlement() == null)
+                .sorted(Comparator.comparing(DriverDebtPayment::getPaymentDate).thenComparing(DriverDebtPayment::getId))
+                .map(mapper::toPayment).toList();
         var overall = totals(sum(summaries, FinancialSummaryResponse::expectedSettlements),
                 sum(summaries, FinancialSummaryResponse::acceptedSettlements),
-                sum(summaries, FinancialSummaryResponse::debtPaymentsReceived),
+                sum(summaries, FinancialSummaryResponse::debtPaymentsReceived)
+                        .add(sum(independentPayments, DebtPaymentReportResponse::amount)),
                 sum(summaries, FinancialSummaryResponse::administrationCharges),
-                sum(summaries, FinancialSummaryResponse::expenses), sum(summaries, FinancialSummaryResponse::newDriverDebts));
+                sum(summaries, FinancialSummaryResponse::expenses),
+                sum(summaries, FinancialSummaryResponse::newDriverDebts)
+                        .add(sum(independentDebts, DriverDebtReportResponse::originalAmount)));
         return new WeeklyReportResponse(mapper.toWeek(closing), mapper.toClosing(closing, preview),
-                details, overall, List.copyOf(warnings));
+                details, independentDebts, independentPayments, overall, List.copyOf(warnings));
     }
 
     private PochiDailyReportResponse daily(Day day, boolean operational, List<PochiAssignment> assignments,
@@ -160,6 +172,9 @@ class WeeklyReportAssembler {
     }
 
     private static void addOriginPochi(Map<Integer, Pochi> pochis, DriverDebt debt) {
+        if (debt.getSettlement() == null) {
+            return;
+        }
         Pochi pochi = debt.getSettlement().getPochi();
         pochis.putIfAbsent(pochi.getId(), pochi);
     }

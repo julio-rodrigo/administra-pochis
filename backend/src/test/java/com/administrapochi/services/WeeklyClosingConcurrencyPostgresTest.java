@@ -44,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(properties = {
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.jpa.show-sql=false",
+        "financial.business-zone=UTC",
         "security.remember-me.key=weekly-concurrency-test-only"
 })
 class WeeklyClosingConcurrencyPostgresTest {
@@ -128,22 +129,22 @@ class WeeklyClosingConcurrencyPostgresTest {
         expense = insert("INSERT INTO expenses(expense_type_id,pochi_id,amount,expense_date,"
                         + "paid_by_user_id,registered_by_user_id) VALUES (?,?,50,?,?,?) RETURNING id",
                 expenseType, pochiA, week, adminId, adminId);
-        debt = insert("INSERT INTO driver_debts(driver_id,settlement_id,amount,description,debt_date,created_by) "
-                        + "VALUES (?,?,100,'synthetic debt',?,?) RETURNING id",
-                driverA, settlementA, week, adminId);
+        debt = insert("INSERT INTO driver_debts(driver_id,owner_id,settlement_id,amount,description,debt_date,created_by) "
+                        + "VALUES (?,?,?,100,'synthetic debt',?,?) RETURNING id",
+                driverA, ownerAId, settlementA, week, adminId);
     }
 
     enum Movement { EXPENSE_CREATE, DEBT_CREATE, PAYMENT, EXPENSE_CANCEL, DEBT_CANCEL }
 
     @ParameterizedTest
-    @EnumSource(Movement.class)
+    @EnumSource(value = Movement.class, names = "DEBT_CANCEL", mode = EnumSource.Mode.EXCLUDE)
     void closingCommitsFirstAndRejectsMovement(Movement movement) throws Exception {
         runOrdered(() -> closingService.closeByAdmin(closingA), () -> move(movement), true);
         assertState(movement, false);
     }
 
     @ParameterizedTest
-    @EnumSource(Movement.class)
+    @EnumSource(value = Movement.class, names = "DEBT_CANCEL", mode = EnumSource.Mode.EXCLUDE)
     void movementCommitsFirstAndClosingWaits(Movement movement) throws Exception {
         runOrdered(() -> move(movement), () -> closingService.closeByAdmin(closingA), false);
         assertState(movement, true);
@@ -181,6 +182,23 @@ class WeeklyClosingConcurrencyPostgresTest {
         assertThat(status(closingA)).isEqualTo("ADMIN_CLOSED");
         assertThat(count("SELECT count(*) FROM driver_debt_payments WHERE driver_debt_id=?", debt)).isEqualTo(1);
         assertThat(paid()).isEqualByComparingTo("25.00");
+    }
+
+    @Test
+    void cancellationInOpenWeekForDebtFromClosedWeekIsAllowed() {
+        inTransaction(admin, () -> closingService.closeByAdmin(closingA));
+        inTransaction(admin, () -> debtService.cancel(debt, "Synthetic cancellation"));
+        assertThat(jdbc.queryForObject("SELECT status FROM driver_debts WHERE id=?", String.class, debt))
+                .isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void paymentAndCancellationAreSerializedAndPreservePayment() throws Exception {
+        runOrdered(() -> debtService.registerPayment(debt, paymentRequest(week)),
+                () -> debtService.cancel(debt, "Synthetic cancellation"), false);
+        assertThat(paid()).isEqualByComparingTo("25.00");
+        assertThat(jdbc.queryForObject("SELECT status FROM driver_debts WHERE id=?", String.class, debt))
+                .isEqualTo("CANCELLED");
     }
 
     @Test
@@ -262,6 +280,7 @@ class WeeklyClosingConcurrencyPostgresTest {
             case DEBT_CREATE -> {
                 DriverDebtCreateRequest request = new DriverDebtCreateRequest();
                 request.setDriverId(driverA);
+                request.setOwnerId(ownerA.getId());
                 request.setSettlementId(settlementA);
                 request.setAmount(new BigDecimal("40.00"));
                 request.setDescription("synthetic debt");

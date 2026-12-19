@@ -33,6 +33,7 @@ interface Options {
   path?: string
   user?: AuthenticatedUser
   closing?: WeeklyClosing
+  closings?: WeeklyClosing[]
   fail?: { status: number; data: unknown }
   detailStatus?: number
   empty?: boolean
@@ -68,13 +69,13 @@ function setup(options: Options = {}) {
         if (url.endsWith('/owner-close')) closing = { ...closing, status: 'OWNER_CLOSED' }
         data = closing
       }
-    } else if (url === '/api/weekly-closings/10') {
+    } else if (url === '/api/weekly-closings/10' || url === '/api/weekly-closings/11') {
       status = options.detailStatus ?? 200
-      data = status === 200 ? closing : { detail: 'No encontrado' }
+      data = status === 200 ? (options.closings?.find((item) => url.endsWith(`/${item.id}`)) ?? closing) : { detail: 'No encontrado' }
     } else if (url === '/api/weekly-closings') {
       status = failList ? 500 : 200
       failList = false
-      data = options.empty ? [] : [closing]
+      data = options.empty ? [] : (options.closings ?? [closing])
     }
     else throw new Error(`Unexpected request: ${method} ${url}`)
     const response = { data, status, statusText: '', headers: new AxiosHeaders(), config }
@@ -105,6 +106,62 @@ describe('Semanas ISO', () => {
 })
 
 describe('Cierres semanales', () => {
+  describe('navegación de renglones', () => {
+    const sameWeek = [base, { ...base, id: 11, ownerId: 3, ownerName: 'Luisa' }]
+
+    it.each([[10, 'Omar'], [11, 'Luisa']] as const)('abre el cierre %i del propietario %s por su ID', async (id, name) => {
+      const { router, requests } = setup({ closings: sameWeek })
+      const row = await screen.findByRole('row', { name: new RegExp(`Cierre #${id},.*${name}`) })
+      fireEvent.click(within(row).getByText(name))
+      await waitFor(() => expect(router.state.location.pathname).toBe(`/app/weekly-closings/${id}`))
+      await waitFor(() => expect(requests.some((request) => request.url === `/api/weekly-closings/${id}` && request.method === 'get')).toBe(true))
+      expect(requests.some((request) => request.method !== 'get')).toBe(false)
+    })
+
+    it.each(['Enter', ' '])('abre la fila con la tecla %s', async (key) => {
+      const { router, requests } = setup({ closings: sameWeek })
+      fireEvent.keyDown(await screen.findByRole('row', { name: /Cierre #11,/ }), { key })
+      await waitFor(() => expect(router.state.location.pathname).toBe('/app/weekly-closings/11'))
+      expect(requests.some((request) => request.method !== 'get')).toBe(false)
+    })
+
+    it.each(['row', 'group'] as const)('mantiene el enlace Ver detalles en %s sin navegar dos veces', async (role) => {
+      const { router, requests } = setup({ closings: sameWeek })
+      const container = await screen.findByRole(role, { name: /Cierre #11,/ })
+      const link = within(container).getByRole('link', { name: 'Ver detalles' })
+      expect(link.getAttribute('href')).toBe('/app/weekly-closings/11')
+      fireEvent.keyDown(link, { key: 'Enter' })
+      expect(router.state.location.pathname).toBe('/app/weekly-closings')
+      fireEvent.click(link)
+      await waitFor(() => expect(router.state.location.pathname).toBe('/app/weekly-closings/11'))
+      await router.navigate(-1)
+      expect(router.state.location.pathname).toBe('/app/weekly-closings')
+      expect(requests.some((request) => request.method !== 'get')).toBe(false)
+    })
+
+    it.each(['clic', 'Enter', ' '] as const)('abre la tarjeta móvil mediante %s', async (action) => {
+      const { router, requests } = setup({ closings: sameWeek })
+      const card = await screen.findByRole('group', { name: /Cierre #11,/ })
+      if (action === 'clic') fireEvent.click(within(card).getByText('Luisa'))
+      else fireEvent.keyDown(card, { key: action })
+      await waitFor(() => expect(router.state.location.pathname).toBe('/app/weekly-closings/11'))
+      expect(requests.some((request) => request.method !== 'get')).toBe(false)
+    })
+
+    it.each(['row', 'group'] as const)('no navega ni ejecuta operaciones al usar controles internos de %s', async (role) => {
+      const { router, requests } = setup()
+      const container = await screen.findByRole(role, { name: /Cierre #10,/ })
+      const button = document.createElement('button')
+      container.appendChild(button)
+      fireEvent.click(button)
+      fireEvent.keyDown(button, { key: 'Enter' })
+      fireEvent.keyDown(button, { key: ' ' })
+      button.remove()
+      expect(router.state.location.pathname).toBe('/app/weekly-closings')
+      expect(requests.some((request) => request.method !== 'get')).toBe(false)
+    })
+  })
+
   it('offers resolution links on the corresponding day with exact Pochi, date and safe return context', async () => {
     const test = setup({ path: '/app/weekly-closings/10' })
     const daily = await screen.findByRole('link', { name: 'Registrar estado diario' })

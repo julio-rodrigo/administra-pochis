@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '../../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card'
 import { Input } from '../../../components/ui/input'
@@ -21,6 +21,7 @@ const statuses = [
 ]
 
 export function WeeklyClosingsPage() {
+  const navigate = useNavigate()
   const { data: user } = useCurrentUser()
   const owners = usePochiOwnerOptions(user?.role ?? 'OWNER')
   const [owner, setOwner] = useState('')
@@ -32,6 +33,20 @@ export function WeeklyClosingsPage() {
   const query = useWeeklyClosings(filters)
   const week = isoWeek(date)
   const ownerOptions = [{ value: '', label: 'Todos' }, ...(owners.data ?? []).map((item) => ({ value: String(item.id), label: `${item.name}${item.active ? '' : ' (inactivo)'}` }))]
+  const interactiveClass = 'cursor-pointer transition-colors hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary'
+
+  function clickClosing(event: MouseEvent<HTMLElement>, id: number) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    const control = event.target instanceof Element && event.target.closest('a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="textbox"], [role="menuitem"], [role="option"], [role="slider"], [role="spinbutton"], [role="tab"]')
+    if (control && control !== event.currentTarget && event.currentTarget.contains(control)) return
+    navigate(`/app/weekly-closings/${id}`)
+  }
+
+  function keyDownClosing(event: KeyboardEvent<HTMLElement>, id: number) {
+    if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+    event.preventDefault()
+    navigate(`/app/weekly-closings/${id}`)
+  }
 
   function apply(event: React.ChangeEvent) {
     event.preventDefault()
@@ -72,8 +87,14 @@ export function WeeklyClosingsPage() {
     {query.isPending && <div role="status" aria-label="Cargando cierres"><Skeleton className="h-24 w-full" /></div>}
     {query.isError && <div role="alert"><p>{apiErrorMessage(query.error) ?? 'La sesión ya no está disponible.'}</p><Button variant="outline" onClick={() => void query.refetch()}>Reintentar</Button></div>}
     {query.data && !query.isError && (query.data.length === 0 ? <p role="status">No hay cierres que mostrar.</p> : <>
-      <div className="space-y-3 xl:hidden">{query.data.map((closing) => <Card key={closing.id}><CardHeader><CardTitle><Link to={`/app/weekly-closings/${closing.id}`}>Semana {closing.weekNumber}/{closing.weekYear}</Link></CardTitle></CardHeader><CardContent className="space-y-2"><p>{closing.ownerName ?? `Propietario #${closing.ownerId}`}</p><p>{closing.weekStart} al {closing.weekEnd}</p><ClosingStatus status={closing.status} /><p><Link className="text-primary underline" to={`/app/weekly-closings/${closing.id}`}>Ver detalles</Link></p></CardContent></Card>)}</div>
-      <div className="hidden overflow-x-auto rounded-xl border xl:block shadow-lg bg-white"><Table><TableHeader><TableRow><TableHead>Semana</TableHead><TableHead>Propietario</TableHead><TableHead>Período</TableHead><TableHead>Estado</TableHead><TableHead>Detalle</TableHead></TableRow></TableHeader><TableBody>{query.data.map((closing) => <TableRow key={closing.id}><TableCell>{closing.weekNumber}</TableCell><TableCell>{closing.ownerName ?? `Propietario #${closing.ownerId}`}</TableCell><TableCell>{closing.weekStart} al {closing.weekEnd}</TableCell><TableCell><ClosingStatus status={closing.status} /></TableCell><TableCell><Link className="text-primary underline" to={`/app/weekly-closings/${closing.id}`}>Ver detalles</Link></TableCell></TableRow>)}</TableBody></Table></div>
+      <div className="space-y-3 xl:hidden">{query.data.map((closing) => <Card key={closing.id} role="group" tabIndex={0}
+        aria-label={`Cierre #${closing.id}, semana ${closing.weekNumber}/${closing.weekYear}, ${closing.ownerName ?? `propietario #${closing.ownerId}`}. Presiona Enter o espacio para ver el detalle`}
+        className={interactiveClass} onClick={(event) => clickClosing(event, closing.id)} onKeyDown={(event) => keyDownClosing(event, closing.id)}>
+        <CardHeader><CardTitle><Link to={`/app/weekly-closings/${closing.id}`}>Semana {closing.weekNumber}/{closing.weekYear}</Link></CardTitle></CardHeader><CardContent className="space-y-2"><p>{closing.ownerName ?? `Propietario #${closing.ownerId}`}</p><p>{closing.weekStart} al {closing.weekEnd}</p><ClosingStatus status={closing.status} /><p><Link className="text-primary underline" to={`/app/weekly-closings/${closing.id}`}>Ver detalles</Link></p></CardContent></Card>)}</div>
+      <div className="hidden overflow-x-auto rounded-xl border xl:block shadow-lg bg-white"><Table><TableHeader><TableRow><TableHead>Semana</TableHead><TableHead>Propietario</TableHead><TableHead>Período</TableHead><TableHead>Estado</TableHead><TableHead>Detalle</TableHead></TableRow></TableHeader><TableBody>{query.data.map((closing) => <TableRow key={closing.id} tabIndex={0}
+        aria-label={`Cierre #${closing.id}, semana ${closing.weekNumber}/${closing.weekYear}, ${closing.ownerName ?? `propietario #${closing.ownerId}`}. Presiona Enter o espacio para ver el detalle`}
+        className={interactiveClass} onClick={(event) => clickClosing(event, closing.id)} onKeyDown={(event) => keyDownClosing(event, closing.id)}>
+        <TableCell>{closing.weekNumber}</TableCell><TableCell>{closing.ownerName ?? `Propietario #${closing.ownerId}`}</TableCell><TableCell>{closing.weekStart} al {closing.weekEnd}</TableCell><TableCell><ClosingStatus status={closing.status} /></TableCell><TableCell><Link className="text-primary underline" to={`/app/weekly-closings/${closing.id}`}>Ver detalles</Link></TableCell></TableRow>)}</TableBody></Table></div>
     </>)}
     {creating && owners.data && <CreateClosingDialog owners={owners.data} onClose={() => setCreating(false)} />}
   </section>

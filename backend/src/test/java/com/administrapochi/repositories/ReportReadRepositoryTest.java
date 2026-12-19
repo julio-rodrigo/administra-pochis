@@ -36,8 +36,6 @@ class ReportReadRepositoryTest {
         assertThat(reports.findWeek(null, start, end, PageRequest.of(0, 2))).hasSizeLessThanOrEqualTo(2);
         assertThat(reports.findNewDebts(closingId)).doesNotContainNull();
         assertThat(reports.findPayments(closingId)).doesNotContainNull();
-        assertThat(reports.findUnresolvedPayments(start, end)).allMatch(p -> !p.getDate().isBefore(start)
-                && !p.getDate().isAfter(end));
         assertThat(reports.findGlobalExpenses(start, end)).allMatch(e -> !e.getDate().isBefore(start)
                 && !e.getDate().isAfter(end));
         var snapshot = reports.findSnapshotPochis(closingId);

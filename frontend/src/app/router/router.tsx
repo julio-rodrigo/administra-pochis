@@ -28,6 +28,9 @@ import { WeeklyClosingDetailPage } from '../../features/weekly-closings/pages/We
 import { DailyStatusesPage } from '../../features/daily-statuses/pages/DailyStatusesPage'
 import { DailyStatusDetailPage } from '../../features/daily-statuses/pages/DailyStatusDetailPage'
 import { DailyStatusFormPage } from '../../features/daily-statuses/pages/DailyStatusFormPage'
+import { DebtsPage } from '../../features/debts/DebtsPage'
+import { DebtDetailPage } from '../../features/debts/DebtDetailPage'
+import { DebtCreatePage } from '../../features/debts/DebtCreatePage'
 
 export const routes = [
   {
@@ -60,6 +63,8 @@ export const routes = [
               { path: '/app/assignments/:id', element: <AssignmentDetailPage /> },
               { path: '/app/settlements', element: <SettlementsPage /> },
               { path: '/app/settlements/:id', element: <SettlementDetailPage /> },
+              { path: '/app/debts', element: <DebtsPage /> },
+              { path: '/app/debts/:id', element: <DebtDetailPage /> },
               { path: '/app/weekly-closings', element: <WeeklyClosingsPage /> },
               { path: '/app/weekly-closings/:id', element: <WeeklyClosingDetailPage /> },
               { path: '/app/daily-statuses', element: <DailyStatusesPage /> },
@@ -78,6 +83,7 @@ export const routes = [
                   { path: '/app/assignments/:id/edit', element: <AssignmentFormPage /> },
                   { path: '/app/settlements/new', element: <SettlementFormPage /> },
                   { path: '/app/settlements/:id/edit', element: <SettlementFormPage /> },
+                  { path: '/app/debts/new', element: <DebtCreatePage /> },
                   { path: '/app/rules', element: <RulesCatalogPage /> },
                   { path: '/app/rules/settlement-rules', element: <SettlementRulesPage /> },
                   { path: '/app/rules/settlement-rules/new', element: <SettlementRuleFormPage /> },
@@ -85,7 +91,7 @@ export const routes = [
                   { path: '/app/rules/settlement-rules/:id/edit', element: <SettlementRuleFormPage /> },
                 ],
               },
-              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.path !== '/app/daily-statuses' && item.roles.includes('OWNER')).map((item) => ({
+              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.path !== '/app/daily-statuses' && item.path !== '/app/debts' && item.roles.includes('OWNER')).map((item) => ({
                 path: `${item.path}/*`,
                 element: <ShellPlaceholder title={item.label} />,
               })),

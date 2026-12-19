@@ -13,6 +13,7 @@ import java.util.List;
 
 public record WeeklyReportResponse(
         WeekReportResponse week, WeeklyClosingReportResponse closing, List<PochiWeeklyReportResponse> pochis,
+        List<DriverDebtReportResponse> independentDebts, List<DebtPaymentReportResponse> independentDebtPayments,
         FinancialSummaryResponse summary, List<ReportWarningResponse> warnings) {
 
     public record WeekReportResponse(

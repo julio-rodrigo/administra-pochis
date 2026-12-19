@@ -41,6 +41,10 @@ public class DriverDebt {
     @JoinColumn(name = "driver_id", nullable = false)
     private Driver driver;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "owner_id", nullable = false, updatable = false)
+    private User owner;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "settlement_id")
     private Settlement settlement;

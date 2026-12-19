@@ -22,17 +22,6 @@ public interface ReportReadRepository extends Repository<WeeklyClosing, Integer>
               AND (:endDate IS NULL OR c.weekEnd <= :endDate)
             """;
 
-    String ORIGIN_OWNERS = """
-            SELECT s.weeklyClosing.owner.id FROM WeeklyClosingPochi s
-            WHERE s.pochi.id = origin.pochi.id
-              AND origin.workDate BETWEEN s.weeklyClosing.weekStart AND s.weeklyClosing.weekEnd
-            """;
-
-    // A recorded origin-week snapshot takes precedence over current ownership.
-    String ORIGIN_SCOPE = " AND ((c.owner.id IN (" + ORIGIN_OWNERS
-            + ") AND NOT EXISTS (" + ORIGIN_OWNERS + " AND s.weeklyClosing.owner.id <> c.owner.id))"
-            + " OR (NOT EXISTS (" + ORIGIN_OWNERS + ") AND origin.pochi.owner.id = c.owner.id))";
-
     @Query("""
             SELECT c FROM WeeklyClosing c
             WHERE c.weekStart = :startDate AND c.weekEnd = :endDate
@@ -46,8 +35,8 @@ public interface ReportReadRepository extends Repository<WeeklyClosing, Integer>
             WHERE c.weekStart = :startDate AND c.weekEnd = :endDate
               AND (:historicalOwnerId IS NULL OR c.owner.id = :historicalOwnerId)
               AND c.status IN (ADMIN_CLOSED, OWNER_CLOSED)
-              AND EXISTS (SELECT snap.id FROM WeeklyClosingPochi snap
-                          WHERE snap.weeklyClosing = c AND snap.pochi.owner.id = :ownerId)
+              AND (c.owner.id = :ownerId OR EXISTS (SELECT snap.id FROM WeeklyClosingPochi snap
+                          WHERE snap.weeklyClosing = c AND snap.pochi.owner.id = :ownerId))
             ORDER BY c.id
             """)
     List<WeeklyClosing> findVisibleWeek(Integer ownerId, Integer historicalOwnerId,
@@ -59,8 +48,8 @@ public interface ReportReadRepository extends Repository<WeeklyClosing, Integer>
                                     Integer weekYear, LocalDate startDate, LocalDate endDate, Pageable pageable);
 
     String OWNER_CLOSING_FILTERS = """
-            WHERE EXISTS (SELECT snap.id FROM WeeklyClosingPochi snap
-                          WHERE snap.weeklyClosing = c AND snap.pochi.owner.id = :ownerId)
+            WHERE (c.owner.id = :ownerId OR EXISTS (SELECT snap.id FROM WeeklyClosingPochi snap
+                          WHERE snap.weeklyClosing = c AND snap.pochi.owner.id = :ownerId))
               AND c.status IN :statuses
               AND (:weekYear IS NULL OR c.weekYear = :weekYear)
               AND (:startDate IS NULL OR c.weekStart >= :startDate)
@@ -112,36 +101,36 @@ public interface ReportReadRepository extends Repository<WeeklyClosing, Integer>
     List<Expense> findExpenses(Collection<Integer> pochiIds, LocalDate startDate, LocalDate endDate);
 
     @Query("""
-            SELECT d FROM DriverDebt d JOIN FETCH d.driver JOIN FETCH d.settlement origin
-            JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments
+            SELECT DISTINCT d FROM DriverDebt d JOIN FETCH d.driver LEFT JOIN FETCH d.settlement origin
+            LEFT JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments
             , WeeklyClosing c
-            WHERE c.id = :closingId AND d.debtDate BETWEEN c.weekStart AND c.weekEnd AND d.status <> CANCELLED
-            """ + ORIGIN_SCOPE)
+            WHERE c.id = :closingId AND d.owner.id = c.owner.id AND d.debtDate BETWEEN c.weekStart AND c.weekEnd
+            """)
     List<DriverDebt> findNewDebts(Integer closingId);
 
     @Query("""
-            SELECT d FROM DriverDebt d JOIN FETCH d.driver JOIN FETCH d.settlement origin
-            JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments, WeeklyClosing c
-            WHERE c.id = :closingId AND d.debtDate BETWEEN c.weekStart AND c.weekEnd AND d.status <> CANCELLED
-              AND origin.pochi.owner.id = :ownerId
-            """ + ORIGIN_SCOPE)
+            SELECT DISTINCT d FROM DriverDebt d JOIN FETCH d.driver LEFT JOIN FETCH d.settlement origin
+            LEFT JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments, WeeklyClosing c
+            WHERE c.id = :closingId AND d.owner.id = c.owner.id AND d.owner.id = :ownerId
+              AND d.debtDate BETWEEN c.weekStart AND c.weekEnd
+            """)
     List<DriverDebt> findVisibleNewDebts(Integer closingId, Integer ownerId);
 
     @Query("""
-            SELECT p FROM DriverDebtPayment p JOIN FETCH p.driverDebt d JOIN FETCH d.driver
-            JOIN FETCH d.settlement origin JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments
+            SELECT DISTINCT p FROM DriverDebtPayment p JOIN FETCH p.driverDebt d JOIN FETCH d.driver
+            LEFT JOIN FETCH d.settlement origin LEFT JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments
             , WeeklyClosing c
-            WHERE c.id = :closingId AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd AND d.status <> CANCELLED
-            """ + ORIGIN_SCOPE)
+            WHERE c.id = :closingId AND d.owner.id = c.owner.id AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd
+            """)
     List<DriverDebtPayment> findPayments(Integer closingId);
 
     @Query("""
-            SELECT p FROM DriverDebtPayment p JOIN FETCH p.driverDebt d JOIN FETCH d.driver
-            JOIN FETCH d.settlement origin JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments
+            SELECT DISTINCT p FROM DriverDebtPayment p JOIN FETCH p.driverDebt d JOIN FETCH d.driver
+            LEFT JOIN FETCH d.settlement origin LEFT JOIN FETCH origin.pochi LEFT JOIN FETCH origin.pochiAssignments
             , WeeklyClosing c
-            WHERE c.id = :closingId AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd AND d.status <> CANCELLED
-              AND origin.pochi.owner.id = :ownerId
-            """ + ORIGIN_SCOPE)
+            WHERE c.id = :closingId AND d.owner.id = c.owner.id AND d.owner.id = :ownerId
+              AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd
+            """)
     List<DriverDebtPayment> findVisiblePayments(Integer closingId, Integer ownerId);
 
     @Query("""
@@ -149,17 +138,6 @@ public interface ReportReadRepository extends Repository<WeeklyClosing, Integer>
             WHERE p.driverDebt.id IN :debtIds GROUP BY p.driverDebt.id
             """)
     List<AmountById> sumPaidByDebt(Collection<Integer> debtIds);
-
-    @Query("""
-            SELECT p.id AS id, p.paymentDate AS date FROM DriverDebtPayment p JOIN p.driverDebt d
-            LEFT JOIN d.settlement origin
-            WHERE p.paymentDate BETWEEN :startDate AND :endDate AND d.status <> CANCELLED
-              AND (origin.id IS NULL OR (SELECT COUNT(DISTINCT s.weeklyClosing.owner.id)
-                    FROM WeeklyClosingPochi s WHERE s.pochi.id = origin.pochi.id
-                    AND origin.workDate BETWEEN s.weeklyClosing.weekStart AND s.weeklyClosing.weekEnd) > 1)
-            ORDER BY p.paymentDate, p.id
-            """)
-    List<DatedId> findUnresolvedPayments(LocalDate startDate, LocalDate endDate);
 
     @Query("""
             SELECT e.id AS id, e.expenseDate AS date FROM Expense e
@@ -221,17 +199,18 @@ public interface ReportReadRepository extends Repository<WeeklyClosing, Integer>
 
     @Query("""
             SELECT c.id AS recordId, SUM(p.amount) AS amount
-            FROM DriverDebtPayment p JOIN p.driverDebt d JOIN d.settlement origin, WeeklyClosing c
-            WHERE c.id IN :closingIds AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd AND d.status <> CANCELLED
-            """ + ORIGIN_SCOPE + " GROUP BY c.id")
+            FROM DriverDebtPayment p JOIN p.driverDebt d, WeeklyClosing c
+            WHERE c.id IN :closingIds AND d.owner.id = c.owner.id
+              AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd GROUP BY c.id
+            """)
     List<AmountById> sumPayments(Collection<Integer> closingIds);
 
     @Query("""
             SELECT c.id AS recordId, SUM(p.amount) AS amount
-            FROM DriverDebtPayment p JOIN p.driverDebt d JOIN d.settlement origin, WeeklyClosing c
-            WHERE c.id IN :closingIds AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd AND d.status <> CANCELLED
-              AND origin.pochi.owner.id = :ownerId
-            """ + ORIGIN_SCOPE + " GROUP BY c.id")
+            FROM DriverDebtPayment p JOIN p.driverDebt d, WeeklyClosing c
+            WHERE c.id IN :closingIds AND d.owner.id = c.owner.id AND d.owner.id = :ownerId
+              AND p.paymentDate BETWEEN c.weekStart AND c.weekEnd GROUP BY c.id
+            """)
     List<AmountById> sumVisiblePayments(Collection<Integer> closingIds, Integer ownerId);
 
     interface AmountById {

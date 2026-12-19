@@ -95,12 +95,16 @@ class WeeklyClosingServiceImplTest {
 
     @Mock
     private WeeklyClosingMapper mapper;
+    @Mock
+    private WeeklyClosingMovementLockPolicy movementLockPolicy;
 
     @InjectMocks
     private WeeklyClosingServiceImpl weeklyClosingService;
 
     @BeforeEach
     void ownerClosingDefaults() {
+        lenient().when(weeklyClosingRepository.findOwnerIdById(org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Optional.of(3));
         User owner = User.builder().id(3).role(UserRole.OWNER).build();
         Pochi pochi = Pochi.builder().id(20).owner(owner).build();
         lenient().when(authenticatedUserProvider.getCurrentUser()).thenReturn(owner);
@@ -129,7 +133,7 @@ class WeeklyClosingServiceImplTest {
                 WeeklyClosingPochi.builder().weeklyClosing(savedClosing).pochi(pochis.get(0)).build(),
                 WeeklyClosingPochi.builder().weeklyClosing(savedClosing).pochi(pochis.get(1)).build());
         WeeklyClosingResponse response = WeeklyClosingResponse.builder().id(5).build();
-        when(userRepository.findById(2)).thenReturn(Optional.of(owner));
+        when(movementLockPolicy.lockOwner(2)).thenReturn(owner);
         when(weeklyClosingRepository.existsByOwner_IdAndWeekYearAndWeekNumber(2, 2026, 1)).thenReturn(false);
         when(pochiRepository.findAllByOwner_IdOrderByIdAsc(2)).thenReturn(pochis);
         when(mapper.toEntity(request)).thenReturn(closing);
@@ -192,7 +196,7 @@ class WeeklyClosingServiceImplTest {
     @Test
     void createRejectsDuplicateOwnerAndWeek() {
         WeeklyClosingCreateRequest request = request(2026, 47);
-        when(userRepository.findById(2)).thenReturn(Optional.of(User.builder().id(2).build()));
+        when(movementLockPolicy.lockOwner(2)).thenReturn(User.builder().id(2).build());
         when(weeklyClosingRepository.existsByOwner_IdAndWeekYearAndWeekNumber(2, 2026, 47))
                 .thenReturn(true);
 
@@ -206,7 +210,7 @@ class WeeklyClosingServiceImplTest {
     @Test
     void createRejectsWhenOwnerDoesNotExist() {
         WeeklyClosingCreateRequest request = request(2026, 47);
-        when(userRepository.findById(2)).thenReturn(Optional.empty());
+        when(movementLockPolicy.lockOwner(2)).thenThrow(new UserNotFoundException(2));
 
         assertThrows(UserNotFoundException.class, () -> weeklyClosingService.create(request));
 
@@ -219,7 +223,7 @@ class WeeklyClosingServiceImplTest {
     @Test
     void createRejectsOwnerWithoutPochis() {
         WeeklyClosingCreateRequest request = request(2026, 47);
-        when(userRepository.findById(2)).thenReturn(Optional.of(User.builder().id(2).build()));
+        when(movementLockPolicy.lockOwner(2)).thenReturn(User.builder().id(2).build());
         when(weeklyClosingRepository.existsByOwner_IdAndWeekYearAndWeekNumber(2, 2026, 47))
                 .thenReturn(false);
         when(pochiRepository.findAllByOwner_IdOrderByIdAsc(2)).thenReturn(List.of());
@@ -1092,7 +1096,7 @@ class WeeklyClosingServiceImplTest {
         Pochi pochi = Pochi.builder().id(10).build();
         WeeklyClosing closing = new WeeklyClosing();
         WeeklyClosing savedClosing = new WeeklyClosing();
-        when(userRepository.findById(2)).thenReturn(Optional.of(owner));
+        when(movementLockPolicy.lockOwner(2)).thenReturn(owner);
         when(weeklyClosingRepository.existsByOwner_IdAndWeekYearAndWeekNumber(2, weekYear, weekNumber))
                 .thenReturn(false);
         when(pochiRepository.findAllByOwner_IdOrderByIdAsc(2)).thenReturn(List.of(pochi));

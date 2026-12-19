@@ -3,7 +3,6 @@ package com.administrapochi.services;
 import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.InvalidWeeklyClosingException;
 import com.administrapochi.exceptions.ReportAccessDeniedException;
-import com.administrapochi.exceptions.UserNotFoundException;
 import com.administrapochi.exceptions.WeeklyClosingConflictException;
 import com.administrapochi.exceptions.WeeklyClosingIncompleteException;
 import com.administrapochi.exceptions.WeeklyClosingNotFoundException;
@@ -28,7 +27,6 @@ import com.administrapochi.repositories.PochiAssignmentRepository;
 import com.administrapochi.repositories.PochiDailyStatusRepository;
 import com.administrapochi.repositories.PochiRepository;
 import com.administrapochi.repositories.SettlementRepository;
-import com.administrapochi.repositories.UserRepository;
 import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import com.administrapochi.repositories.WeeklyClosingRepository;
 import com.administrapochi.repositories.WeeklyClosingReopenRepository;
@@ -54,21 +52,20 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
     private final WeeklyClosingRepository weeklyClosingRepository;
     private final WeeklyClosingPochiRepository weeklyClosingPochiRepository;
     private final WeeklyClosingReopenRepository weeklyClosingReopenRepository;
-    private final UserRepository userRepository;
     private final AuthenticatedUserProvider authenticatedUserProvider;
     private final PochiRepository pochiRepository;
     private final PochiAssignmentRepository assignmentRepository;
     private final PochiDailyStatusRepository dailyStatusRepository;
     private final SettlementRepository settlementRepository;
     private final WeeklyClosingMapper mapper;
+    private final WeeklyClosingMovementLockPolicy movementLockPolicy;
 
     @Override
     @Transactional
     public WeeklyClosingResponse create(WeeklyClosingCreateRequest request) {
         LocalDate weekStart = IsoWeeks.start(request.getWeekYear(), request.getWeekNumber());
         LocalDate weekEnd = weekStart.plusDays(6);
-        User owner = userRepository.findById(request.getOwnerId())
-                .orElseThrow(() -> new UserNotFoundException(request.getOwnerId()));
+        User owner = movementLockPolicy.lockOwner(request.getOwnerId());
 
         if (weeklyClosingRepository.existsByOwner_IdAndWeekYearAndWeekNumber(
                 request.getOwnerId(), request.getWeekYear(), request.getWeekNumber())) {
@@ -103,6 +100,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
     @Override
     @Transactional
     public WeeklyClosingResponse closeByAdmin(Integer id) {
+        lockClosingOwner(id);
         WeeklyClosing closing = weeklyClosingRepository.findDetailsByIdForUpdate(id)
                 .orElseThrow(() -> new WeeklyClosingNotFoundException(id));
         if (closing.getStatus() != WeeklyClosingStatus.OPEN) {
@@ -157,6 +155,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
         if (actor.getRole() != UserRole.OWNER) {
             throw new AccessDeniedException("Only an Owner can perform Owner closing.");
         }
+        lockClosingOwner(id);
         WeeklyClosing closing = weeklyClosingRepository.findDetailsByIdForUpdate(id)
                 .orElseThrow(() -> new WeeklyClosingNotFoundException(id));
         if (!actor.getId().equals(closing.getOwner().getId())) {
@@ -227,6 +226,7 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
             throw new InvalidWeeklyClosingException("A non-blank reopening reason is required.");
         }
 
+        lockClosingOwner(id);
         WeeklyClosing closing = weeklyClosingRepository.findDetailsByIdForUpdate(id)
                 .orElseThrow(() -> new WeeklyClosingNotFoundException(id));
         if (closing.getStatus() != WeeklyClosingStatus.ADMIN_CLOSED) {
@@ -341,6 +341,12 @@ public class WeeklyClosingServiceImpl implements WeeklyClosingService {
                 .forEach(pochiId -> pochiRepository.findByIdForUpdate(pochiId)
                         .orElseThrow(() -> new WeeklyClosingConflictException(
                                 "A Pochi included in the weekly closing no longer exists.")));
+    }
+
+    private void lockClosingOwner(Integer closingId) {
+        Integer ownerId = weeklyClosingRepository.findOwnerIdById(closingId)
+                .orElseThrow(() -> new WeeklyClosingNotFoundException(closingId));
+        movementLockPolicy.lockOwner(ownerId);
     }
 
     private WeeklyClosingResponse toResponse(WeeklyClosing closing) {

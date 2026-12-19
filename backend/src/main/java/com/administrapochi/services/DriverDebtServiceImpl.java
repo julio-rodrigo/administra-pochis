@@ -13,24 +13,30 @@ import com.administrapochi.models.dtos.driverdebts.DriverDebtPaymentResponse;
 import com.administrapochi.models.dtos.driverdebts.DriverDebtResponse;
 import com.administrapochi.models.entities.DriverDebt;
 import com.administrapochi.models.entities.DriverDebtPayment;
-import com.administrapochi.models.entities.Pochi;
 import com.administrapochi.models.enums.DriverDebtStatus;
+import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.mappers.DriverDebtMapper;
 import com.administrapochi.models.mappers.DriverDebtPaymentMapper;
 import com.administrapochi.repositories.DriverDebtPaymentRepository;
 import com.administrapochi.repositories.DriverDebtRepository;
 import com.administrapochi.repositories.DriverRepository;
 import com.administrapochi.repositories.SettlementRepository;
+import com.administrapochi.repositories.WeeklyClosingPochiRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 @Service
@@ -46,14 +52,21 @@ public class DriverDebtServiceImpl implements DriverDebtService {
     private final SettlementRepository settlementRepository;
     private final DriverDebtMapper driverDebtMapper;
     private final DriverDebtPaymentMapper paymentMapper;
-    private final PochiDailyStatusPolicy dailyStatusPolicy;
     private final WeeklyClosingMovementLockPolicy weeklyClosingMovementLockPolicy;
+    private final WeeklyClosingPochiRepository closingPochiRepository;
     private final AuthenticatedUserProvider authenticatedUserProvider;
+
+    @Value("${financial.business-zone:${FINANCIAL_BUSINESS_ZONE:}}")
+    private String businessZone = "";
 
     @Override
     @Transactional
     public DriverDebtResponse create(DriverDebtCreateRequest request) {
         validateDebtRequest(request);
+        var owner = weeklyClosingMovementLockPolicy.lockOwner(request.getOwnerId());
+        if (owner.getRole() != UserRole.OWNER) {
+            throw new InvalidDriverDebtException("ownerId must identify an OWNER.");
+        }
         var driver = driverRepository.findById(request.getDriverId())
                 .orElseThrow(() -> new DriverNotFoundException(request.getDriverId()));
         var settlement = request.getSettlementId() == null
@@ -61,12 +74,20 @@ public class DriverDebtServiceImpl implements DriverDebtService {
                 : settlementRepository.findById(request.getSettlementId())
                         .orElseThrow(() -> new SettlementNotFoundException(request.getSettlementId()));
         if (settlement != null) {
-            Pochi pochi = dailyStatusPolicy.lockPochi(settlement.getPochi().getId());
-            weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getDebtDate());
+            if (!driver.getId().equals(settlement.getDriver().getId())) {
+                throw new InvalidDriverDebtException("driverId must match the settlement driver.");
+            }
+            List<Integer> originOwners = closingPochiRepository.findOriginOwnerIds(
+                    settlement.getPochi().getId(), settlement.getWorkDate());
+            if (originOwners.size() != 1 || !originOwners.getFirst().equals(owner.getId())) {
+                throw new DriverDebtConflictException("La liquidacion y el socio no hacen match, verificar.");
+            }
         }
+        weeklyClosingMovementLockPolicy.validateOwnerUnlocked(owner.getId(), request.getDebtDate());
 
         DriverDebt debt = DriverDebt.builder()
                 .driver(driver)
+                .owner(owner)
                 .settlement(settlement)
                 .amount(request.getAmount())
                 .status(DriverDebtStatus.PENDING)
@@ -96,8 +117,9 @@ public class DriverDebtServiceImpl implements DriverDebtService {
             throw new InvalidDriverDebtFilterException();
         }
 
-        Specification<DriverDebt> specification =
-                OwnerScope.ownedPochi(OwnerScope.ownerId(authenticatedUserProvider), "settlement", "pochi");
+        Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
+        Specification<DriverDebt> specification = (root, query, builder) -> ownerId == null
+                ? builder.conjunction() : builder.equal(root.get("owner").get("id"), ownerId);
         if (driverId != null) {
             specification = specification.and((root, query, builder) ->
                     builder.equal(root.get("driver").get("id"), driverId));
@@ -127,8 +149,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
     public DriverDebtPaymentResponse registerPayment(
             Integer debtId, DriverDebtPaymentCreateRequest request) {
         validatePaymentRequest(request);
-        DriverDebt debt = driverDebtRepository.findByIdForUpdate(debtId)
-                .orElseThrow(() -> new DriverDebtNotFoundException(debtId));
+        DriverDebt debt = lockDebt(debtId);
         validateDebtMovementUnlocked(debt, request.getPaymentDate());
 
         if (debt.getStatus() == DriverDebtStatus.PAID) {
@@ -179,24 +200,22 @@ public class DriverDebtServiceImpl implements DriverDebtService {
                 || cancellationReason.length() > 500) {
             throw new InvalidDriverDebtException("cancellationReason must not be blank and must be at most 500 characters.");
         }
-        DriverDebt debt = driverDebtRepository.findByIdForUpdate(debtId)
-                .orElseThrow(() -> new DriverDebtNotFoundException(debtId));
-        validateDebtMovementUnlocked(debt, debt.getDebtDate());
-        if (paymentRepository.existsByDriverDebtId(debtId)
-                || paidAmount(debtId).compareTo(ZERO) != 0) {
-            throw new DriverDebtConflictException(
-                    "A debt with registered payments cannot be cancelled.");
-        }
-        if (debt.getStatus() != DriverDebtStatus.PENDING) {
-            throw new DriverDebtConflictException("Only pending debts without payments can be cancelled.");
+        ZoneId zone = businessZone();
+        DriverDebt debt = lockDebt(debtId);
+        LocalDateTime cancelledAt = LocalDateTime.now(zone);
+        validateDebtMovementUnlocked(debt, cancelledAt.toLocalDate());
+        if (debt.getStatus() != DriverDebtStatus.PENDING
+                && debt.getStatus() != DriverDebtStatus.PARTIALLY_PAID) {
+            throw new DriverDebtConflictException("Only pending or partially paid debts can be cancelled.");
         }
 
+        BigDecimal paid = paidAmount(debtId);
         var actor = authenticatedUserProvider.getCurrentUser();
         debt.setStatus(DriverDebtStatus.CANCELLED);
         debt.setCancellationReason(cancellationReason.trim());
-        debt.setCancelledAt(LocalDateTime.now());
+        debt.setCancelledAt(cancelledAt);
         debt.setCancelledBy(actor);
-        return toResponse(driverDebtRepository.save(debt), ZERO);
+        return toResponse(driverDebtRepository.save(debt), paid);
     }
 
     private DriverDebt findDebt(Integer id) {
@@ -207,7 +226,7 @@ public class DriverDebtServiceImpl implements DriverDebtService {
     private DriverDebt findVisibleDebt(Integer id) {
         Integer ownerId = OwnerScope.ownerId(authenticatedUserProvider);
         return ownerId == null ? findDebt(id)
-                : driverDebtRepository.findByIdAndSettlementPochiOwnerId(id, ownerId)
+                : driverDebtRepository.findByIdAndOwnerId(id, ownerId)
                         .orElseThrow(() -> new DriverDebtNotFoundException(id));
     }
 
@@ -221,16 +240,36 @@ public class DriverDebtServiceImpl implements DriverDebtService {
     }
 
     private void validateDebtMovementUnlocked(DriverDebt debt, LocalDate affectedDate) {
-        if (debt.getSettlement() == null) {
-            return;
+        weeklyClosingMovementLockPolicy.validateOwnerUnlocked(debt.getOwner().getId(), affectedDate);
+    }
+
+    private DriverDebt lockDebt(Integer debtId) {
+        Integer ownerId = driverDebtRepository.findOwnerIdById(debtId)
+                .orElseThrow(() -> new DriverDebtNotFoundException(debtId));
+        weeklyClosingMovementLockPolicy.lockOwner(ownerId);
+        return driverDebtRepository.findByIdForUpdate(debtId)
+                .orElseThrow(() -> new DriverDebtNotFoundException(debtId));
+    }
+
+    private ZoneId businessZone() {
+        if (businessZone == null || businessZone.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "financial.business-zone must be configured before cancelling debts.");
         }
-        Pochi pochi = dailyStatusPolicy.lockPochi(debt.getSettlement().getPochi().getId());
-        weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), affectedDate);
+        try {
+            return ZoneId.of(businessZone);
+        } catch (DateTimeException exception) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "financial.business-zone is invalid.", exception);
+        }
     }
 
     private void validateDebtRequest(DriverDebtCreateRequest request) {
         if (request.getDriverId() == null || request.getDriverId() <= 0) {
             throw new InvalidDriverDebtException("driverId must be a positive integer.");
+        }
+        if (request.getOwnerId() == null || request.getOwnerId() <= 0) {
+            throw new InvalidDriverDebtException("ownerId must be a positive integer.");
         }
         if (request.getSettlementId() != null && request.getSettlementId() <= 0) {
             throw new InvalidDriverDebtException("settlementId must be a positive integer.");
