@@ -1,6 +1,7 @@
 package com.administrapochi.controllers;
 
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeCreateRequest;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewResponse;
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeResponse;
 import com.administrapochi.services.AdministrationChargeService;
 import jakarta.validation.Valid;
@@ -32,6 +33,12 @@ public class AdministrationChargeController {
     public ResponseEntity<AdministrationChargeResponse> create(
             @Valid @RequestBody AdministrationChargeCreateRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(administrationChargeService.create(request));
+    }
+
+    @GetMapping("/preview")
+    public ResponseEntity<AdministrationChargePreviewResponse> preview(
+            @RequestParam Integer pochiId, @RequestParam LocalDate chargeDate) {
+        return ResponseEntity.ok(administrationChargeService.preview(pochiId, chargeDate));
     }
 
     @GetMapping("/{id}")

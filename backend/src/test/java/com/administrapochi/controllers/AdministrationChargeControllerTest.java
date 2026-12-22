@@ -2,6 +2,8 @@ package com.administrapochi.controllers;
 
 import com.administrapochi.exceptions.ApiExceptionHandler;
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeResponse;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewReason;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewResponse;
 import com.administrapochi.services.AdministrationChargeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +27,7 @@ import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -116,6 +119,46 @@ class AdministrationChargeControllerTest {
 
         verify(service).findById(10);
         verify(service).findAll(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void previewReturnsAvailableAndUnavailableContracts() throws Exception {
+        LocalDate date = LocalDate.of(2026, 11, 13);
+        when(service.preview(35, date)).thenReturn(AdministrationChargePreviewResponse.builder()
+                .pochiId(35).chargeDate(date).shiftCount((short) 1).ruleId(5)
+                .suggestedAmount(new BigDecimal("70.00")).available(true).build());
+        when(service.preview(36, date)).thenReturn(AdministrationChargePreviewResponse.builder()
+                .pochiId(36).chargeDate(date).available(false)
+                .reason(AdministrationChargePreviewReason.NO_ASSIGNMENTS).build());
+
+        mockMvc.perform(get("/api/administration-charges/preview")
+                        .param("pochiId", "35").param("chargeDate", "2026-11-13"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pochiId").value(35))
+                .andExpect(jsonPath("$.chargeDate").value("2026-11-13"))
+                .andExpect(jsonPath("$.shiftCount").value(1))
+                .andExpect(jsonPath("$.ruleId").value(5))
+                .andExpect(jsonPath("$.suggestedAmount").value(70.0))
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.reason").value(nullValue()));
+        mockMvc.perform(get("/api/administration-charges/preview")
+                        .param("pochiId", "36").param("chargeDate", "2026-11-13"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.reason").value("NO_ASSIGNMENTS"))
+                .andExpect(jsonPath("$.shiftCount").value(nullValue()))
+                .andExpect(jsonPath("$.ruleId").value(nullValue()))
+                .andExpect(jsonPath("$.suggestedAmount").value(nullValue()));
+    }
+
+    @Test
+    void previewRejectsMissingOrMalformedParameters() throws Exception {
+        mockMvc.perform(get("/api/administration-charges/preview").param("pochiId", "35"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/administration-charges/preview")
+                        .param("pochiId", "35").param("chargeDate", "invalid"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
     }
 
     @Test

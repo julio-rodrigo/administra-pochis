@@ -5,6 +5,8 @@ import com.administrapochi.configurations.AuthenticatedPrincipal;
 import com.administrapochi.configurations.DatabaseUserDetailsService;
 import com.administrapochi.configurations.PersistentLoginRepository;
 import com.administrapochi.configurations.SecurityConfiguration;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewResponse;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeResponse;
 import com.administrapochi.models.dtos.settlementrules.SettlementRuleResponse;
 import com.administrapochi.models.dtos.weeklyclosings.WeeklyClosingResponse;
 import com.administrapochi.models.entities.SettlementRule;
@@ -13,9 +15,11 @@ import com.administrapochi.models.enums.UserRole;
 import com.administrapochi.models.mappers.SettlementRuleMapper;
 import com.administrapochi.repositories.UserRepository;
 import com.administrapochi.services.DriverDebtService;
+import com.administrapochi.services.AdministrationChargeService;
 import com.administrapochi.services.PochiService;
 import com.administrapochi.services.SettlementRuleService;
 import com.administrapochi.services.WeeklyClosingService;
+import jakarta.servlet.DispatcherType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,7 +31,13 @@ import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.FilterChainProxy;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -54,13 +64,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {
         PochiController.class, DriverDebtController.class, WeeklyClosingController.class,
-        SettlementRuleController.class
+        SettlementRuleController.class, AdministrationChargeController.class
 },
         properties = {"security.remember-me.key=test-key", "security.cookie.secure=false"})
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Import({SecurityConfiguration.class, ActiveUserFilter.class, DatabaseUserDetailsService.class})
 class BusinessRoleSecurityTest {
     @Autowired MockMvc mvc;
+    @Autowired FilterChainProxy securityFilterChain;
     @MockitoBean UserRepository users;
     @MockitoBean PersistentLoginRepository tokens;
     @MockitoBean PochiService pochis;
@@ -68,6 +79,7 @@ class BusinessRoleSecurityTest {
     @MockitoBean SettlementRuleService settlementRules;
     @MockitoBean SettlementRuleMapper settlementRuleMapper;
     @MockitoBean WeeklyClosingService closings;
+    @MockitoBean AdministrationChargeService charges;
     private User admin;
     private User owner;
 
@@ -168,6 +180,30 @@ class BusinessRoleSecurityTest {
         verifyNoInteractions(settlementRules, settlementRuleMapper);
     }
 
+    @Test
+    void chargePreviewIsAdminOnlyWithoutChangingOwnerChargeReads() throws Exception {
+        LocalDate date = LocalDate.of(2026, 11, 13);
+        when(charges.preview(35, date)).thenReturn(AdministrationChargePreviewResponse.builder()
+                .pochiId(35).chargeDate(date).available(true).build());
+        when(charges.findById(10)).thenReturn(AdministrationChargeResponse.builder().id(10).build());
+        mvc.perform(get("/api/administration-charges/preview")
+                        .param("pochiId", "35").param("chargeDate", "2026-11-13"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/administration-charges/preview")
+                        .param("pochiId", "35").param("chargeDate", "2026-11-13")
+                        .with(authentication(auth(owner))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/administration-charges/preview")
+                        .param("pochiId", "35").param("chargeDate", "2026-11-13")
+                        .with(authentication(auth(admin))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true));
+        mvc.perform(get("/api/administration-charges/10").with(authentication(auth(owner))))
+                .andExpect(status().isOk());
+        verify(charges).preview(35, date);
+        verify(charges).findById(10);
+    }
+
     @ParameterizedTest
     @MethodSource("businessRoutes")
     void ownerIsDeniedBusinessRoutesPendingOwnershipAndAnonymousGets401(HttpMethod method, String path)
@@ -191,6 +227,22 @@ class BusinessRoleSecurityTest {
         admin.setRole(UserRole.OWNER);
         mvc.perform(get("/api/users").with(authentication(oldAdmin))).andExpect(status().isForbidden());
         verify(pochis, never()).findAll();
+    }
+
+    @Test
+    void errorDispatchToErrorEndpointIsDeniedForAuthenticatedAdmin() throws Exception {
+        var request = new MockHttpServletRequest("PUT", "/error");
+        request.setServletPath("/error");
+        request.setDispatcherType(DispatcherType.ERROR);
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(auth(admin));
+        request.getSession().setAttribute(
+                HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+        var response = new MockHttpServletResponse();
+
+        securityFilterChain.doFilter(request, response, new MockFilterChain());
+
+        assertThat(response.getStatus()).isEqualTo(403);
     }
 
     private static Stream<Arguments> adminRoutes() {

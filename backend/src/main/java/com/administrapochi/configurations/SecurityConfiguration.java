@@ -153,6 +153,7 @@ public class SecurityConfiguration {
                         .requestMatchers("/api/auth/me", "/api/auth/change-password").authenticated()
                         .requestMatchers("/api/weekly-closings/{id}/owner-close").hasRole("OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/drivers/deleted").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/administration-charges/preview").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET,
                                 "/api/pochis", "/api/pochis/{id}",
                                 "/api/drivers", "/api/drivers/{id}",

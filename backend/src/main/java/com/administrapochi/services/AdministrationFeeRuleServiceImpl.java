@@ -40,7 +40,9 @@ public class AdministrationFeeRuleServiceImpl implements AdministrationFeeRuleSe
         validateAmounts(request.getOneShiftAmount(), request.getTwoShiftsAmount());
         validateDateRange(request.getValidFrom(), request.getValidTo());
         Pochi pochi = findOptionalPochi(request.getPochiId());
-        validateNoOverlap(request.getPochiId(), request.getValidFrom(), request.getValidTo(), null);
+        if (!Boolean.FALSE.equals(request.getActive())) {
+            validateNoOverlap(request.getPochiId(), request.getValidFrom(), request.getValidTo(), null);
+        }
 
         AdministrationFeeRule rule = ruleMapper.toEntity(request);
         rule.setPochi(pochi);
@@ -59,7 +61,9 @@ public class AdministrationFeeRuleServiceImpl implements AdministrationFeeRuleSe
         validateDateRange(request.getValidFrom(), request.getValidTo());
 
         Integer pochiId = rule.getPochi() == null ? null : rule.getPochi().getId();
-        validateNoOverlap(pochiId, request.getValidFrom(), request.getValidTo(), id);
+        if (Boolean.TRUE.equals(request.getActive())) {
+            validateNoOverlap(pochiId, request.getValidFrom(), request.getValidTo(), id);
+        }
 
         ruleMapper.updateEntity(request, rule);
         return ruleMapper.toResponse(ruleRepository.save(rule));

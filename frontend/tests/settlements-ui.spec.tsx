@@ -143,6 +143,7 @@ function setup(user: AuthenticatedUser, options: {
       return { data: created, status: 201, statusText: '', headers: new AxiosHeaders(), config }
     }
     if (url === '/api/settlements/30' && method === 'get') return { data: makeSettlement(), status: 200, statusText: '', headers: new AxiosHeaders(), config }
+    if (url === '/api/settlements/31' && method === 'get') return { data: { ...makeSettlement([8, 9]), id: 31 }, status: 200, statusText: '', headers: new AxiosHeaders(), config }
     if (url === '/api/settlements/30' && method === 'put') return { data: makeSettlement(), status: 200, statusText: '', headers: new AxiosHeaders(), config }
     if (url === '/api/settlements/30' && method === 'delete') return { data: '', status: 204, statusText: '', headers: new AxiosHeaders(), config }
     throw new Error(`Unexpected request: ${method} ${url}`)
@@ -246,6 +247,8 @@ describe('Settlements Management', () => {
 
     await waitFor(() => expect(test.router.state.location.pathname).toBe('/app/settlements/31'))
     expect(await screen.findByText('Detalle de liquidación')).toBeTruthy()
+    expect((await screen.findByRole('link', { name: 'Crear cobro administrativo' })).getAttribute('href'))
+      .toBe('/app/charges/new?pochiId=5&chargeDate=2026-12-10')
     const post = test.requests.find((request) => request.method === 'post' && request.url === '/api/settlements')
     expect(post?.csrf).toBe('test-token')
     expect(JSON.parse(String(post?.data))).toEqual({

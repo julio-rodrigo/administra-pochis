@@ -61,6 +61,7 @@ class AdministrationFeeRuleServiceImplTest {
     void createsGlobalRuleAndDefaultsActiveToTrue() {
         AdministrationFeeRuleCreateRequest request = createRequest(null, "50.00", "70.00", VALID_FROM, null);
         AdministrationFeeRule rule = rule(null, "50.00", "70.00", VALID_FROM, null, true);
+        rule.setActive(null);
         when(ruleRepository.existsOverlappingGlobalRule(VALID_FROM, null, null)).thenReturn(false);
         when(ruleMapper.toEntity(request)).thenReturn(rule);
         when(ruleRepository.save(rule)).thenReturn(rule);
@@ -93,6 +94,22 @@ class AdministrationFeeRuleServiceImplTest {
         assertThat(result.getPochiId()).isEqualTo(POCHI_ID);
         assertThat(rule.getPochi()).isSameAs(pochi);
         verify(ruleRepository, never()).existsOverlappingGlobalRule(any(), any(), any());
+    }
+
+    @Test
+    void createsInactiveOverlappingRuleWithoutCheckingForConflicts() {
+        AdministrationFeeRuleCreateRequest request =
+                createRequest(null, "50.00", "70.00", DATE, null);
+        request.setActive(false);
+        AdministrationFeeRule rule = rule(null, "50.00", "70.00", DATE, null, false);
+        when(ruleMapper.toEntity(request)).thenReturn(rule);
+        when(ruleRepository.save(rule)).thenReturn(rule);
+        when(ruleMapper.toResponse(rule)).thenReturn(response(RULE_ID, null, "50.00", "70.00", false));
+
+        assertThat(service.create(request).getActive()).isFalse();
+
+        verify(ruleRepository, never()).existsOverlappingGlobalRule(any(), any(), any());
+        verify(ruleRepository, never()).existsOverlappingPochiRule(any(), any(), any(), any());
     }
 
     @Test
@@ -386,6 +403,48 @@ class AdministrationFeeRuleServiceImplTest {
     @Test
     void rejectsUpdateThatWouldOverlapAnotherRule() {
         AdministrationFeeRule rule = rule(null, "50.00", "70.00", VALID_FROM, null, true);
+        rule.setId(RULE_ID);
+        AdministrationFeeRuleUpdateRequest request =
+                updateRequest("55.00", "75.00", VALID_FROM, null, true);
+        when(ruleRepository.findById(RULE_ID)).thenReturn(Optional.of(rule));
+        when(ruleRepository.existsOverlappingGlobalRule(VALID_FROM, null, RULE_ID)).thenReturn(true);
+
+        assertThrows(AdministrationFeeRuleOverlapException.class,
+                () -> service.update(RULE_ID, request));
+
+        verify(ruleMapper, never()).updateEntity(request, rule);
+        verify(ruleRepository, never()).save(any());
+    }
+
+    @Test
+    void allowsUpdatingRuleToInactiveWithoutCheckingForConflicts() {
+        AdministrationFeeRule rule = rule(null, "50.00", "70.00", VALID_FROM, null, true);
+        rule.setId(RULE_ID);
+        AdministrationFeeRuleUpdateRequest request =
+                updateRequest("55.00", "75.00", DATE, null, false);
+        when(ruleRepository.findById(RULE_ID)).thenReturn(Optional.of(rule));
+        doAnswer(invocation -> {
+            AdministrationFeeRuleUpdateRequest update = invocation.getArgument(0);
+            AdministrationFeeRule target = invocation.getArgument(1);
+            target.setOneShiftAmount(update.getOneShiftAmount());
+            target.setTwoShiftsAmount(update.getTwoShiftsAmount());
+            target.setValidFrom(update.getValidFrom());
+            target.setValidTo(update.getValidTo());
+            target.setActive(update.getActive());
+            return null;
+        }).when(ruleMapper).updateEntity(request, rule);
+        when(ruleRepository.save(rule)).thenReturn(rule);
+        when(ruleMapper.toResponse(rule)).thenReturn(response(RULE_ID, null, "55.00", "75.00", false));
+
+        assertThat(service.update(RULE_ID, request).getActive()).isFalse();
+
+        verify(ruleRepository, never()).existsOverlappingGlobalRule(any(), any(), any());
+        verify(ruleRepository, never()).existsOverlappingPochiRule(any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsReactivationWhenAnotherActiveRuleOverlaps() {
+        AdministrationFeeRule rule = rule(null, "50.00", "70.00", VALID_FROM, null, false);
         rule.setId(RULE_ID);
         AdministrationFeeRuleUpdateRequest request =
                 updateRequest("55.00", "75.00", VALID_FROM, null, true);

@@ -3,9 +3,15 @@ package com.administrapochi.services;
 import com.administrapochi.configurations.AuthenticatedUserProvider;
 import com.administrapochi.exceptions.AdministrationChargeConflictException;
 import com.administrapochi.exceptions.AdministrationChargeNotFoundException;
+import com.administrapochi.exceptions.AdministrationFeeRuleOverlapException;
 import com.administrapochi.exceptions.InvalidAdministrationChargeException;
+import com.administrapochi.exceptions.NoApplicableAdministrationFeeRuleException;
+import com.administrapochi.exceptions.PochiDailyStatusConflictException;
 import com.administrapochi.exceptions.PochiNotFoundException;
+import com.administrapochi.exceptions.WeeklyClosingConflictException;
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeCreateRequest;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewReason;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewResponse;
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeResponse;
 import com.administrapochi.models.entities.AdministrationCharge;
 import com.administrapochi.models.entities.AdministrationChargeSettlement;
@@ -28,6 +34,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -66,34 +73,14 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
         Pochi pochi = pochiRepository.findById(request.getPochiId())
                 .orElseThrow(() -> new PochiNotFoundException(request.getPochiId()));
         pochi = dailyStatusPolicy.lockPochi(pochi.getId());
-        weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), request.getChargeDate());
-        dailyStatusPolicy.validateFinancialOperationAllowed(
-                pochi.getId(), request.getChargeDate(), "An Administration Charge");
-        List<PochiAssignment> assignments =
-                assignmentRepository.findForAdministrationCharge(pochi.getId(), request.getChargeDate());
-        validateAssignments(assignments, pochi.getId(), request.getChargeDate());
-
-        List<Settlement> settlements = resolveSettlements(assignments);
-        Set<Integer> linkedSettlementIds = chargeSettlementRepository.findLinkedSettlementIds(
-                settlements.stream().map(Settlement::getId).toList());
-        for (Settlement settlement : settlements) {
-            if (linkedSettlementIds.contains(settlement.getId())) {
-                throw new AdministrationChargeConflictException(
-                        "Settlement " + settlement.getId() + " already belongs to an Administration Charge.");
-            }
+        PreparedCharge prepared;
+        try {
+            prepared = prepare(pochi, request.getChargeDate());
+        } catch (PreparationFailure failure) {
+            throw failure.original;
         }
 
-        AdministrationFeeRule rule =
-                feeRuleService.resolveApplicableRuleEntity(pochi.getId(), request.getChargeDate());
-        Short shiftCount = (short) assignments.size();
-        BigDecimal suggestedAmount = shiftCount == 1
-                ? rule.getOneShiftAmount()
-                : rule.getTwoShiftsAmount();
-        if (suggestedAmount == null || suggestedAmount.signum() <= 0) {
-            throw new InvalidAdministrationChargeException(
-                    "The applicable Administration Fee Rule must provide a positive amount.");
-        }
-
+        BigDecimal suggestedAmount = prepared.suggestedAmount();
         BigDecimal amount = request.getAmount() == null ? suggestedAmount : request.getAmount();
         validateAmount(amount);
         String note = request.getNote() == null ? null : request.getNote().trim();
@@ -106,8 +93,8 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
         AdministrationCharge charge = AdministrationCharge.builder()
                 .pochi(pochi)
                 .chargeDate(request.getChargeDate())
-                .administrationFeeRule(rule)
-                .shiftCount(shiftCount)
+                .administrationFeeRule(prepared.rule())
+                .shiftCount(prepared.shiftCount())
                 .suggestedAmount(suggestedAmount)
                 .amount(amount)
                 .note(note)
@@ -118,7 +105,7 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
         List<AdministrationChargeSettlement> links;
         try {
             chargeRepository.saveAndFlush(charge);
-            links = settlements.stream()
+            links = prepared.settlements().stream()
                     .map(settlement -> AdministrationChargeSettlement.builder()
                             .id(new AdministrationChargeSettlementId(charge.getId(), settlement.getId()))
                             .administrationCharge(charge)
@@ -131,6 +118,124 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
                     "The Administration Charge conflicts with an existing daily charge or Settlement association.");
         }
         return chargeMapper.toResponse(charge, links);
+    }
+
+    @Override
+    // Expected rule-resolution failures must not mark a surrounding transaction rollback-only.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public AdministrationChargePreviewResponse preview(Integer pochiId, LocalDate chargeDate) {
+        validateIdentifiers(pochiId, chargeDate);
+        if (chargeRepository.existsByPochiIdAndChargeDate(pochiId, chargeDate)) {
+            return previewResponse(pochiId, chargeDate, null, null, null,
+                    AdministrationChargePreviewReason.CHARGE_ALREADY_EXISTS);
+        }
+        Pochi pochi = pochiRepository.findById(pochiId)
+                .orElseThrow(() -> new PochiNotFoundException(pochiId));
+        try {
+            PreparedCharge prepared = prepare(pochi, chargeDate);
+            return previewResponse(pochiId, chargeDate, prepared.shiftCount(),
+                    prepared.rule().getId(), prepared.suggestedAmount(), null);
+        } catch (PreparationFailure failure) {
+            return previewResponse(pochiId, chargeDate, failure.shiftCount,
+                    failure.ruleId, failure.suggestedAmount, failure.reason);
+        }
+    }
+
+    private AdministrationChargePreviewResponse previewResponse(
+            Integer pochiId, LocalDate chargeDate, Short shiftCount, Integer ruleId,
+            BigDecimal suggestedAmount, AdministrationChargePreviewReason reason) {
+        return AdministrationChargePreviewResponse.builder()
+                .pochiId(pochiId)
+                .chargeDate(chargeDate)
+                .shiftCount(shiftCount)
+                .ruleId(ruleId)
+                .suggestedAmount(suggestedAmount)
+                .available(reason == null)
+                .reason(reason)
+                .build();
+    }
+
+    private PreparedCharge prepare(Pochi pochi, LocalDate chargeDate) {
+        try {
+            weeklyClosingMovementLockPolicy.validateUnlocked(pochi.getId(), chargeDate);
+        } catch (WeeklyClosingConflictException exception) {
+            throw new PreparationFailure(AdministrationChargePreviewReason.WEEK_CLOSED, exception);
+        }
+        try {
+            dailyStatusPolicy.validateFinancialOperationAllowed(pochi.getId(), chargeDate, "An Administration Charge");
+        } catch (PochiDailyStatusConflictException exception) {
+            throw new PreparationFailure(AdministrationChargePreviewReason.POCHI_DAILY_STATUS, exception);
+        }
+        List<PochiAssignment> assignments =
+                assignmentRepository.findForAdministrationCharge(pochi.getId(), chargeDate);
+        try {
+            validateAssignments(assignments, pochi.getId(), chargeDate);
+        } catch (InvalidAdministrationChargeException exception) {
+            throw new PreparationFailure(assignments.isEmpty()
+                    ? AdministrationChargePreviewReason.NO_ASSIGNMENTS
+                    : AdministrationChargePreviewReason.INVALID_ASSIGNMENTS, exception);
+        }
+        short shiftCount = (short) assignments.size();
+        List<Settlement> settlements;
+        try {
+            settlements = resolveSettlements(assignments);
+        } catch (InvalidAdministrationChargeException exception) {
+            throw new PreparationFailure(AdministrationChargePreviewReason.SETTLEMENT_MISSING,
+                    exception, shiftCount, null, null);
+        }
+        Set<Integer> linkedSettlementIds = chargeSettlementRepository.findLinkedSettlementIds(
+                settlements.stream().map(Settlement::getId).toList());
+        for (Settlement settlement : settlements) {
+            if (linkedSettlementIds.contains(settlement.getId())) {
+                var exception = new AdministrationChargeConflictException(
+                        "Settlement " + settlement.getId() + " already belongs to an Administration Charge.");
+                throw new PreparationFailure(AdministrationChargePreviewReason.SETTLEMENT_ALREADY_LINKED,
+                        exception, shiftCount, null, null);
+            }
+        }
+        AdministrationFeeRule rule;
+        try {
+            rule = feeRuleService.resolveApplicableRuleEntity(pochi.getId(), chargeDate);
+        } catch (NoApplicableAdministrationFeeRuleException exception) {
+            throw new PreparationFailure(AdministrationChargePreviewReason.RULE_NOT_FOUND,
+                    exception, shiftCount, null, null);
+        } catch (AdministrationFeeRuleOverlapException exception) {
+            throw new PreparationFailure(AdministrationChargePreviewReason.RULE_OVERLAP,
+                    exception, shiftCount, null, null);
+        }
+        BigDecimal suggestedAmount = shiftCount == 1 ? rule.getOneShiftAmount() : rule.getTwoShiftsAmount();
+        if (suggestedAmount == null || suggestedAmount.signum() <= 0) {
+            var exception = new InvalidAdministrationChargeException(
+                    "The applicable Administration Fee Rule must provide a positive amount.");
+            throw new PreparationFailure(AdministrationChargePreviewReason.NON_POSITIVE_SUGGESTED_AMOUNT,
+                    exception, shiftCount, rule.getId(), suggestedAmount);
+        }
+        return new PreparedCharge(shiftCount, rule, suggestedAmount, settlements);
+    }
+
+    private record PreparedCharge(short shiftCount, AdministrationFeeRule rule,
+                                  BigDecimal suggestedAmount, List<Settlement> settlements) {}
+
+    private static class PreparationFailure extends RuntimeException {
+        private final AdministrationChargePreviewReason reason;
+        private final RuntimeException original;
+        private final Short shiftCount;
+        private final Integer ruleId;
+        private final BigDecimal suggestedAmount;
+
+        private PreparationFailure(AdministrationChargePreviewReason reason, RuntimeException original) {
+            this(reason, original, null, null, null);
+        }
+
+        private PreparationFailure(AdministrationChargePreviewReason reason, RuntimeException original,
+                                   Short shiftCount, Integer ruleId, BigDecimal suggestedAmount) {
+            super(original);
+            this.reason = reason;
+            this.original = original;
+            this.shiftCount = shiftCount;
+            this.ruleId = ruleId;
+            this.suggestedAmount = suggestedAmount;
+        }
     }
 
     @Override
@@ -243,15 +348,21 @@ public class AdministrationChargeServiceImpl implements AdministrationChargeServ
     }
 
     private void validateRequest(AdministrationChargeCreateRequest request) {
-        if (request == null || request.getPochiId() == null || request.getPochiId() <= 0
-                || request.getChargeDate() == null) {
+        if (request == null) {
             throw new InvalidAdministrationChargeException("pochiId and chargeDate are required.");
         }
+        validateIdentifiers(request.getPochiId(), request.getChargeDate());
         if (request.getNote() != null && request.getNote().length() > 500) {
             throw new InvalidAdministrationChargeException("note cannot exceed 500 characters.");
         }
         if (request.getAmount() != null) {
             validateAmount(request.getAmount());
+        }
+    }
+
+    private void validateIdentifiers(Integer pochiId, LocalDate chargeDate) {
+        if (pochiId == null || pochiId <= 0 || chargeDate == null) {
+            throw new InvalidAdministrationChargeException("pochiId and chargeDate are required.");
         }
     }
 

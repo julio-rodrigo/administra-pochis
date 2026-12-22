@@ -6,6 +6,7 @@ import com.administrapochi.exceptions.AdministrationChargeNotFoundException;
 import com.administrapochi.exceptions.InvalidAdministrationChargeException;
 import com.administrapochi.exceptions.NoApplicableAdministrationFeeRuleException;
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeCreateRequest;
+import com.administrapochi.models.dtos.administrationcharges.AdministrationChargePreviewReason;
 import com.administrapochi.models.dtos.administrationcharges.AdministrationChargeResponse;
 import com.administrapochi.models.entities.AdministrationCharge;
 import com.administrapochi.models.entities.AdministrationChargeSettlement;
@@ -55,6 +56,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -212,6 +214,158 @@ class AdministrationChargeServiceImplTest {
                 () -> service.create(request(null, null)));
 
         verify(chargeRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void previewsOneShiftGlobalRuleAndMatchesTheCreatedChargeWithoutWritingOnPreview() {
+        setupSingleSettlement(Shift.MORNING, "70.00");
+        when(feeRuleService.resolveApplicableRuleEntity(POCHI_ID, CHARGE_DATE))
+                .thenReturn(rule(null, "40.00", "80.00"));
+
+        var preview = service.preview(POCHI_ID, CHARGE_DATE);
+
+        assertThat(preview.isAvailable()).isTrue();
+        assertThat(preview.getReason()).isNull();
+        assertThat(preview.getShiftCount()).isEqualTo((short) 1);
+        assertThat(preview.getRuleId()).isEqualTo(22);
+        assertThat(preview.getSuggestedAmount()).isEqualByComparingTo("40.00");
+        verify(dailyStatusPolicy, never()).lockPochi(any());
+        verify(chargeRepository, never()).saveAndFlush(any());
+        verify(chargeSettlementRepository, never()).saveAllAndFlush(anyList());
+
+        service.create(request(null, null));
+        ArgumentCaptor<AdministrationCharge> charge = ArgumentCaptor.forClass(AdministrationCharge.class);
+        verify(chargeRepository).saveAndFlush(charge.capture());
+        assertThat(charge.getValue().getSuggestedAmount()).isEqualByComparingTo(preview.getSuggestedAmount());
+        assertThat(charge.getValue().getShiftCount()).isEqualTo(preview.getShiftCount());
+        assertThat(charge.getValue().getAdministrationFeeRule().getId()).isEqualTo(preview.getRuleId());
+    }
+
+    @Test
+    void previewsTwoShiftsWithSpecificRuleAndSharedSettlement() {
+        PochiAssignment morning = assignment(101, Shift.MORNING);
+        PochiAssignment afternoon = assignment(102, Shift.AFTERNOON);
+        when(assignmentRepository.findForAdministrationCharge(POCHI_ID, CHARGE_DATE))
+                .thenReturn(List.of(morning, afternoon));
+        when(settlementRepository.findByPochiAssignmentIds(List.of(101, 102)))
+                .thenReturn(List.of(settlement(501, morning, afternoon)));
+        when(chargeSettlementRepository.findLinkedSettlementIds(List.of(501))).thenReturn(Set.of());
+        when(feeRuleService.resolveApplicableRuleEntity(POCHI_ID, CHARGE_DATE))
+                .thenReturn(rule(POCHI_ID, "55.00", "75.00"));
+
+        var preview = service.preview(POCHI_ID, CHARGE_DATE);
+
+        assertThat(preview.isAvailable()).isTrue();
+        assertThat(preview.getShiftCount()).isEqualTo((short) 2);
+        assertThat(preview.getRuleId()).isEqualTo(21);
+        assertThat(preview.getSuggestedAmount()).isEqualByComparingTo("75.00");
+        service.create(request(null, null));
+        ArgumentCaptor<AdministrationCharge> charge = ArgumentCaptor.forClass(AdministrationCharge.class);
+        verify(chargeRepository).saveAndFlush(charge.capture());
+        assertThat(charge.getValue().getSuggestedAmount()).isEqualByComparingTo(preview.getSuggestedAmount());
+        assertThat(charge.getValue().getShiftCount()).isEqualTo(preview.getShiftCount());
+    }
+
+    @Test
+    void previewReportsDuplicateBeforeLoadingPochi() {
+        when(chargeRepository.existsByPochiIdAndChargeDate(POCHI_ID, CHARGE_DATE)).thenReturn(true);
+        var preview = service.preview(POCHI_ID, CHARGE_DATE);
+        assertThat(preview.isAvailable()).isFalse();
+        assertThat(preview.getReason()).isEqualTo(AdministrationChargePreviewReason.CHARGE_ALREADY_EXISTS);
+        assertThat(preview.getShiftCount()).isNull();
+        verify(pochiRepository, never()).findById(any());
+    }
+
+    @Test
+    void previewReportsWeeklyAndDailyStatusLocks() {
+        doThrow(new com.administrapochi.exceptions.WeeklyClosingConflictException("locked"))
+                .when(weeklyClosingMovementLockPolicy).validateUnlocked(POCHI_ID, CHARGE_DATE);
+        assertThat(service.preview(POCHI_ID, CHARGE_DATE).getReason())
+                .isEqualTo(AdministrationChargePreviewReason.WEEK_CLOSED);
+
+        org.mockito.Mockito.reset(weeklyClosingMovementLockPolicy);
+        doThrow(new com.administrapochi.exceptions.PochiDailyStatusConflictException("status"))
+                .when(dailyStatusPolicy).validateFinancialOperationAllowed(POCHI_ID, CHARGE_DATE,
+                        "An Administration Charge");
+        assertThat(service.preview(POCHI_ID, CHARGE_DATE).getReason())
+                .isEqualTo(AdministrationChargePreviewReason.POCHI_DAILY_STATUS);
+        verify(dailyStatusPolicy, never()).lockPochi(any());
+    }
+
+    @Test
+    void previewDistinguishesMissingAndInvalidAssignments() {
+        when(assignmentRepository.findForAdministrationCharge(POCHI_ID, CHARGE_DATE))
+                .thenReturn(List.of(), List.of(assignment(101, Shift.MORNING), assignment(102, Shift.MORNING)));
+        assertThat(service.preview(POCHI_ID, CHARGE_DATE).getReason())
+                .isEqualTo(AdministrationChargePreviewReason.NO_ASSIGNMENTS);
+        assertThat(service.preview(POCHI_ID, CHARGE_DATE).getReason())
+                .isEqualTo(AdministrationChargePreviewReason.INVALID_ASSIGNMENTS);
+    }
+
+    @Test
+    void previewReportsMissingAndAlreadyLinkedSettlement() {
+        PochiAssignment assignment = assignment(101, Shift.MORNING);
+        when(assignmentRepository.findForAdministrationCharge(POCHI_ID, CHARGE_DATE))
+                .thenReturn(List.of(assignment));
+        when(settlementRepository.findByPochiAssignmentIds(List.of(101)))
+                .thenReturn(List.of(), List.of(settlement(501, assignment)));
+        var missing = service.preview(POCHI_ID, CHARGE_DATE);
+        assertThat(missing.getReason()).isEqualTo(AdministrationChargePreviewReason.SETTLEMENT_MISSING);
+        assertThat(missing.getShiftCount()).isEqualTo((short) 1);
+        assertThat(missing.getRuleId()).isNull();
+
+        when(chargeSettlementRepository.findLinkedSettlementIds(List.of(501))).thenReturn(Set.of(501));
+        assertThat(service.preview(POCHI_ID, CHARGE_DATE).getReason())
+                .isEqualTo(AdministrationChargePreviewReason.SETTLEMENT_ALREADY_LINKED);
+    }
+
+    @Test
+    void previewReportsMissingRuleAndNonPositiveSuggestedAmount() {
+        setupSingleSettlement(Shift.MORNING, "70.00");
+        when(feeRuleService.resolveApplicableRuleEntity(POCHI_ID, CHARGE_DATE))
+                .thenThrow(new NoApplicableAdministrationFeeRuleException(POCHI_ID, CHARGE_DATE))
+                .thenReturn(rule(POCHI_ID, "0.00", "100.00"));
+        var missing = service.preview(POCHI_ID, CHARGE_DATE);
+        assertThat(missing.getReason()).isEqualTo(AdministrationChargePreviewReason.RULE_NOT_FOUND);
+        assertThat(missing.getShiftCount()).isEqualTo((short) 1);
+        assertThat(missing.getSuggestedAmount()).isNull();
+        var zero = service.preview(POCHI_ID, CHARGE_DATE);
+        assertThat(zero.getReason()).isEqualTo(AdministrationChargePreviewReason.NON_POSITIVE_SUGGESTED_AMOUNT);
+        assertThat(zero.getRuleId()).isEqualTo(21);
+        assertThat(zero.getSuggestedAmount()).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void previewReportsOverlappingApplicableRules() {
+        setupSingleSettlement(Shift.MORNING, "70.00");
+        when(feeRuleService.resolveApplicableRuleEntity(POCHI_ID, CHARGE_DATE))
+                .thenThrow(new com.administrapochi.exceptions.AdministrationFeeRuleOverlapException(POCHI_ID));
+        var preview = service.preview(POCHI_ID, CHARGE_DATE);
+        assertThat(preview.isAvailable()).isFalse();
+        assertThat(preview.getReason()).isEqualTo(AdministrationChargePreviewReason.RULE_OVERLAP);
+        verify(chargeRepository, never()).saveAndFlush(any());
+        verify(chargeSettlementRepository, never()).saveAllAndFlush(anyList());
+    }
+
+    @Test
+    void previewDoesNotHideInvalidInputMissingPochiOrUnexpectedFailures() {
+        assertThrows(InvalidAdministrationChargeException.class, () -> service.preview(0, CHARGE_DATE));
+        when(pochiRepository.findById(99)).thenReturn(Optional.empty());
+        assertThrows(com.administrapochi.exceptions.PochiNotFoundException.class,
+                () -> service.preview(99, CHARGE_DATE));
+        when(assignmentRepository.findForAdministrationCharge(POCHI_ID, CHARGE_DATE))
+                .thenThrow(new IllegalStateException("unexpected"));
+        assertThrows(IllegalStateException.class, () -> service.preview(POCHI_ID, CHARGE_DATE));
+    }
+
+    @Test
+    void postRevalidatesWhenDataChangesAfterPreview() {
+        setupSingleSettlement(Shift.MORNING, "70.00");
+        assertThat(service.preview(POCHI_ID, CHARGE_DATE).isAvailable()).isTrue();
+        when(chargeRepository.existsByPochiIdAndChargeDate(POCHI_ID, CHARGE_DATE)).thenReturn(true);
+        assertThrows(AdministrationChargeConflictException.class, () -> service.create(request(null, null)));
+        verify(chargeRepository, never()).saveAndFlush(any());
+        verify(chargeSettlementRepository, never()).saveAllAndFlush(anyList());
     }
 
     @Test

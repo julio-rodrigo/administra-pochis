@@ -31,6 +31,12 @@ import { DailyStatusFormPage } from '../../features/daily-statuses/pages/DailySt
 import { DebtsPage } from '../../features/debts/DebtsPage'
 import { DebtDetailPage } from '../../features/debts/DebtDetailPage'
 import { DebtCreatePage } from '../../features/debts/DebtCreatePage'
+import { ChargesPage } from '../../features/administration-charges/ChargesPage'
+import { ChargeDetailPage } from '../../features/administration-charges/ChargeDetailPage'
+import { ChargeCreatePage } from '../../features/administration-charges/ChargeCreatePage'
+import { AdministrativeRulesPage } from '../../features/administration-fee-rules/RulesPage'
+import { AdministrativeRuleDetailPage } from '../../features/administration-fee-rules/RuleDetailPage'
+import { AdministrativeRuleFormPage } from '../../features/administration-fee-rules/RuleFormPage'
 
 export const routes = [
   {
@@ -65,6 +71,8 @@ export const routes = [
               { path: '/app/settlements/:id', element: <SettlementDetailPage /> },
               { path: '/app/debts', element: <DebtsPage /> },
               { path: '/app/debts/:id', element: <DebtDetailPage /> },
+              { path: '/app/charges', element: <ChargesPage /> },
+              { path: '/app/charges/:id', element: <ChargeDetailPage /> },
               { path: '/app/weekly-closings', element: <WeeklyClosingsPage /> },
               { path: '/app/weekly-closings/:id', element: <WeeklyClosingDetailPage /> },
               { path: '/app/daily-statuses', element: <DailyStatusesPage /> },
@@ -84,14 +92,19 @@ export const routes = [
                   { path: '/app/settlements/new', element: <SettlementFormPage /> },
                   { path: '/app/settlements/:id/edit', element: <SettlementFormPage /> },
                   { path: '/app/debts/new', element: <DebtCreatePage /> },
+                  { path: '/app/charges/new', element: <ChargeCreatePage /> },
                   { path: '/app/rules', element: <RulesCatalogPage /> },
+                  { path: '/app/rules/administrative', element: <AdministrativeRulesPage /> },
+                  { path: '/app/rules/administrative/new', element: <AdministrativeRuleFormPage /> },
+                  { path: '/app/rules/administrative/:id', element: <AdministrativeRuleDetailPage /> },
+                  { path: '/app/rules/administrative/:id/edit', element: <AdministrativeRuleFormPage /> },
                   { path: '/app/rules/settlement-rules', element: <SettlementRulesPage /> },
                   { path: '/app/rules/settlement-rules/new', element: <SettlementRuleFormPage /> },
                   { path: '/app/rules/settlement-rules/:id', element: <SettlementRuleDetailPage /> },
                   { path: '/app/rules/settlement-rules/:id/edit', element: <SettlementRuleFormPage /> },
                 ],
               },
-              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.path !== '/app/daily-statuses' && item.path !== '/app/debts' && item.roles.includes('OWNER')).map((item) => ({
+              ...navigationItems.filter((item) => item.path !== '/app' && item.path !== '/app/pochis' && item.path !== '/app/drivers' && item.path !== '/app/assignments' && item.path !== '/app/weekly-closings' && item.path !== '/app/daily-statuses' && item.path !== '/app/debts' && item.path !== '/app/charges' && item.roles.includes('OWNER')).map((item) => ({
                 path: `${item.path}/*`,
                 element: <ShellPlaceholder title={item.label} />,
               })),

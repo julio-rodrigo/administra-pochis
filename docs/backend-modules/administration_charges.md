@@ -217,6 +217,24 @@ boolean existsByPochiIdAndChargeDate(Integer pochiId, LocalDate chargeDate);
 
 Adapt method names to the actual entity relationships in the project.
 
+### 3.9 Preview (ADMIN)
+
+`GET /api/administration-charges/preview?pochiId={id}&chargeDate={date}` evaluates the
+same charge preparation as POST without creating a charge, Settlement links, or a
+Pochi write lock. `chargeDate` is an ISO date. A successful evaluation returns HTTP 200
+with `pochiId`, `chargeDate`, `shiftCount`, `ruleId`, `suggestedAmount`, `available`,
+and `reason`. Unavailable fields are `null`; `reason` is `null` when available.
+
+When `available` is false, `reason` is one of `CHARGE_ALREADY_EXISTS`, `WEEK_CLOSED`,
+`POCHI_DAILY_STATUS`, `NO_ASSIGNMENTS`, `INVALID_ASSIGNMENTS`, `SETTLEMENT_MISSING`,
+`SETTLEMENT_ALREADY_LINKED`, `RULE_NOT_FOUND`, `RULE_OVERLAP`, or
+`NON_POSITIVE_SUGGESTED_AMOUNT`. The first failing check is reported. A known zero or
+negative suggested amount is returned as-is. Invalid input and unexpected errors remain
+HTTP errors; a nonexistent Pochi returns 404.
+
+The preview is advisory and does not reserve the operation. Data may change between
+reads and POST; POST continues to lock, recalculate, and validate before persisting.
+
 ---
 
 ## 4. Transaction and Concurrency Requirements
